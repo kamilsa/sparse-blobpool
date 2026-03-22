@@ -26,10 +26,24 @@ class BlockProducer(Actor):
         super().__init__(BLOCK_PRODUCER_ID, simulator)
         self._config = config or SimulationConfig()
         self._current_slot = 0
+        self._blocks_produced = 0
+        self._total_blobs_included = 0
 
     @property
     def current_slot(self) -> int:
         return self._current_slot
+
+    @property
+    def blocks_produced(self) -> int:
+        return self._blocks_produced
+
+    @property
+    def total_blobs_included(self) -> int:
+        return self._total_blobs_included
+
+    def record_block_produced(self, blob_count: int) -> None:
+        self._blocks_produced += 1
+        self._total_blobs_included += blob_count
 
     def start(self) -> None:
         self.schedule_command(self._config.slot_duration, SlotTick())

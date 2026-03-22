@@ -662,6 +662,13 @@ class Node(Actor):
         if not selected_txs:
             return
 
+        blob_count = sum(tx.blob_count for tx in selected_txs)
+        from sparse_blobpool.actors.block_producer import BLOCK_PRODUCER_ID, BlockProducer
+
+        block_producer = self._simulator.actors.get(BLOCK_PRODUCER_ID)
+        if isinstance(block_producer, BlockProducer):
+            block_producer.record_block_produced(blob_count)
+
         block = Block(
             slot=cmd.slot,
             proposer=self._id,
