@@ -206,6 +206,7 @@ class Simulator:
             if node_a is not None and node_b is not None:
                 node_a.add_peer(node_b_id)
                 node_b.add_peer(node_a_id)
+                metrics.register_peer_connection(node_a_id, node_b_id)
 
         block_producer = BlockProducer(simulator=simulator, config=config)
         simulator.register_actor(block_producer)

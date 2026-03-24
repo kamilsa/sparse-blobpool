@@ -75,6 +75,23 @@ class MetricsCollector:
     # Per-transaction tracking
     tx_metrics: dict[TxHash, TxMetrics] = field(default_factory=dict)
 
+    # Peer graph and edge-level traffic tracking (for peer score evaluation)
+    peer_connections: dict[ActorId, set[ActorId]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
+    edge_total_bytes: dict[tuple[ActorId, ActorId], int] = field(
+        default_factory=lambda: defaultdict(int)
+    )
+    edge_control_bytes: dict[tuple[ActorId, ActorId], int] = field(
+        default_factory=lambda: defaultdict(int)
+    )
+    edge_data_bytes: dict[tuple[ActorId, ActorId], int] = field(
+        default_factory=lambda: defaultdict(int)
+    )
+    edge_message_count: dict[tuple[ActorId, ActorId], int] = field(
+        default_factory=lambda: defaultdict(int)
+    )
+
     # Attack tracking
     spam_accepted: int = 0
     spam_rejected: int = 0
@@ -123,6 +140,19 @@ class MetricsCollector:
         else:
             self.bytes_sent_data[from_] += size
             self._data_bytes += size
+
+        edge = (from_, to)
+        self.edge_total_bytes[edge] += size
+        self.edge_message_count[edge] += 1
+        if is_control:
+            self.edge_control_bytes[edge] += size
+        else:
+            self.edge_data_bytes[edge] += size
+
+    def register_peer_connection(self, node_a: ActorId, node_b: ActorId) -> None:
+        """Register that two nodes were connected during the simulation."""
+        self.peer_connections[node_a].add(node_b)
+        self.peer_connections[node_b].add(node_a)
 
     def record_tx_seen(
         self,
@@ -321,6 +351,92 @@ class MetricsCollector:
             if pollution_rates:
                 victim_blobpool_pollution = sum(pollution_rates) / len(pollution_rates)
 
+        # Build node-level tx visibility counts used in peer-scoring availability component.
+        node_seen_counts: dict[ActorId, int] = defaultdict(int)
+        for tx in self.tx_metrics.values():
+            for node_id in tx.cell_masks:
+                node_seen_counts[node_id] += 1
+        max_seen = max(node_seen_counts.values(), default=0)
+
+        # Precompute inbound maxima per evaluator for normalization.
+        max_data_to_evaluator: dict[ActorId, int] = {}
+        max_control_to_evaluator: dict[ActorId, int] = {}
+        for evaluator in self.node_countries:
+            neighbors = self.peer_connections.get(evaluator, set())
+            max_data_to_evaluator[evaluator] = max(
+                (self.edge_data_bytes.get((neighbor, evaluator), 0) for neighbor in neighbors),
+                default=0,
+            )
+            max_control_to_evaluator[evaluator] = max(
+                (self.edge_control_bytes.get((neighbor, evaluator), 0) for neighbor in neighbors),
+                default=0,
+            )
+
+        peer_scores: dict[ActorId, dict[str, float | int | list[ActorId]]] = {}
+        for target in self.node_countries:
+            evaluators = sorted(self.peer_connections.get(target, set()), key=str)
+            contribution_scores: list[float] = []
+            responsiveness_scores: list[float] = []
+            reciprocity_scores: list[float] = []
+            availability_scores: list[float] = []
+            composite_scores: list[float] = []
+
+            for evaluator in evaluators:
+                data_from_target = self.edge_data_bytes.get((target, evaluator), 0)
+                control_from_target = self.edge_control_bytes.get((target, evaluator), 0)
+                total_from_target = self.edge_total_bytes.get((target, evaluator), 0)
+                total_to_target = self.edge_total_bytes.get((evaluator, target), 0)
+
+                contribution_score = min(
+                    data_from_target / max(1, max_data_to_evaluator.get(evaluator, 0)),
+                    1.0,
+                )
+                responsiveness_score = min(
+                    control_from_target / max(1, max_control_to_evaluator.get(evaluator, 0)),
+                    1.0,
+                )
+                reciprocity_score = 1.0 - (
+                    abs(total_from_target - total_to_target)
+                    / max(total_from_target + total_to_target, 1)
+                )
+                availability_score = (
+                    node_seen_counts.get(target, 0) / max_seen if max_seen > 0 else 0.0
+                )
+
+                composite = (
+                    0.35 * contribution_score
+                    + 0.20 * responsiveness_score
+                    + 0.20 * reciprocity_score
+                    + 0.25 * availability_score
+                )
+
+                contribution_scores.append(contribution_score)
+                responsiveness_scores.append(responsiveness_score)
+                reciprocity_scores.append(reciprocity_score)
+                availability_scores.append(availability_score)
+                composite_scores.append(composite)
+
+            evaluator_count = len(evaluators)
+            peer_scores[target] = {
+                "composite_score": (
+                    sum(composite_scores) / evaluator_count if evaluator_count > 0 else 0.0
+                ),
+                "contribution_score": (
+                    sum(contribution_scores) / evaluator_count if evaluator_count > 0 else 0.0
+                ),
+                "responsiveness_score": (
+                    sum(responsiveness_scores) / evaluator_count if evaluator_count > 0 else 0.0
+                ),
+                "reciprocity_score": (
+                    sum(reciprocity_scores) / evaluator_count if evaluator_count > 0 else 0.0
+                ),
+                "availability_score": (
+                    sum(availability_scores) / evaluator_count if evaluator_count > 0 else 0.0
+                ),
+                "evaluator_count": evaluator_count,
+                "neighbors": evaluators,
+            }
+
         return SimulationResults(
             # Bandwidth
             total_bandwidth_bytes=self._total_bytes,
@@ -361,4 +477,5 @@ class MetricsCollector:
             bytes_sent_per_node=dict(self.bytes_sent),
             bytes_received_per_node=dict(self.bytes_received),
             column_coverage=self.column_coverage,
+            peer_scores=peer_scores,
         )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from sparse_blobpool.core.latency import Country
@@ -70,6 +70,9 @@ class SimulationResults:
     # Column coverage: number of nodes custodying each column (128 values)
     column_coverage: list[int] = field(default_factory=list)
 
+    # Per-peer score components + composite score
+    peer_scores: dict[ActorId, dict[str, Any]] = field(default_factory=dict)
+
     def to_dict(self) -> dict[str, object]:
         return {
             "total_bandwidth_bytes": self.total_bandwidth_bytes,
@@ -89,4 +92,5 @@ class SimulationResults:
             "victim_blobpool_pollution": self.victim_blobpool_pollution,
             "withholding_detection_rate": self.withholding_detection_rate,
             "column_coverage": self.column_coverage,
+            "peer_scores": self.peer_scores,
         }
