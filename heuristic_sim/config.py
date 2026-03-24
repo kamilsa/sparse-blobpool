@@ -94,6 +94,10 @@ class HeuristicConfig:
     honest_blobs_per_tx_distribution: tuple[tuple[int, float], ...] = field(
         default_factory=lambda: MAINNET_BLOBS_PER_TX_DISTRIBUTION
     )
+    # H6: contribution tracking - disconnect low-contribution peers
+    h6_min_sample_size: int = 20  # Minimum included txs before evaluating
+    h6_min_contribution_rate: float = 0.3  # Peer must announce ≥30% of included txs
+    block_inclusion_rate: float = 0.99  # 99% of available txs from global stream included
 
 
 PRESETS: dict[str, HeuristicConfig] = {

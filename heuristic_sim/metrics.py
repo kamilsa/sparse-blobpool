@@ -12,6 +12,7 @@ class SimulationResult:
     h2_evictions: int = 0
     h4_disconnects: int = 0
     h5_disconnects: int = 0
+    h6_disconnects: int = 0
     rate_limit_rejections: int = 0
     disconnects_by_behavior: dict[str, int] = field(default_factory=dict)
     false_positives: int = 0
@@ -34,8 +35,8 @@ class SimulationResult:
     def summary_table(self) -> str:
         lines = [
             f"{'Behavior':<20} {'Peers':<8} {'Detected':<12} {'H1 Rej':<10} {'H2 Evict':<10} "
-            f"{'H4 Disc':<10} {'H5 Disc':<10} {'FP':<5}",
-            "-" * 85,
+            f"{'H4 Disc':<10} {'H5 Disc':<10} {'H6 Disc':<10} {'FP':<5}",
+            "-" * 95,
         ]
         summary = self.detection_summary()
         all_behaviors = set(self.peer_counts.keys()) | set(summary.keys())
@@ -47,10 +48,11 @@ class SimulationResult:
             h2 = str(self.h2_evictions) if behavior == "selective_signaler" else "-"
             h4 = str(self.h4_disconnects) if behavior in ("withholder", "spoofer") else "-"
             h5 = str(self.h5_disconnects) if behavior in ("free_rider", "non_announcer") else "-"
+            h6 = str(self.h6_disconnects) if behavior in ("withholder", "spoofer", "non_announcer") else "-"
             fp = str(self.false_positives) if behavior == "honest" else "-"
             lines.append(
                 f"{behavior:<20} {total:<8} {det_str:<12} "
-                f"{h1:<10} {h2:<10} {h4:<10} {h5:<10} {fp:<5}"
+                f"{h1:<10} {h2:<10} {h4:<10} {h5:<10} {h6:<10} {fp:<5}"
             )
         lines.append(f"\nTotal accepted: {self.total_accepted}")
         lines.append(f"Total rejected: {self.total_rejected}")

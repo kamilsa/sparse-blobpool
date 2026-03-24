@@ -306,16 +306,45 @@ class Node:
         return []
 
     def handle_block(self, included_txs: list[str], t: float) -> list[Event]:
+        """Process block inclusion and track H6 contribution metrics.
+        
+        H6 tracks whether peers contribute to propagation of eventually-included txs.
+        We only count "opportunities" for txs that had multiple announcers, as these
+        represent real mempool propagation (not exclusive attacker txs).
+        """
+        follow_up: list[Event] = []
+        
         for tx_hash in included_txs:
             tx = self.pool.get(tx_hash)
             if tx is not None:
+                # H6: Only count opportunity for txs with multiple announcers
+                # This excludes exclusive attacker txs that honest peers couldn't know about
+                if len(tx.announcers) >= self.config.min_independent_peers:
+                    for peer_id, peer in self.peers.items():
+                        if peer.disconnected:
+                            continue
+                        peer.included_tx_opportunities += 1
+                        if peer_id in tx.announcers:
+                            peer.included_tx_announced += 1
+                
+                # Always credit peers that announced (for scoring, not H6)
                 for peer_id in tx.announcers:
                     peer = self.peers.get(peer_id)
-                    if peer:
+                    if peer and not peer.disconnected:
                         peer.included_contributions += 1
+                
                 self.pool.remove(tx_hash)
+        
+        # H6: Check for low-contribution peers after sufficient sample
+        for peer_id, peer in self.peers.items():
+            if peer.disconnected:
+                continue
+            if peer.included_tx_opportunities >= self.config.h6_min_sample_size:
+                if peer.contribution_rate() < self.config.h6_min_contribution_rate:
+                    self.disconnect_peer(peer_id, "h6_low_contribution", t)
+        
         self.pool_snapshots.append((t, self.pool.count))
-        return []
+        return follow_up
 
     def score_peers(self, t: float) -> list[Event]:
         for peer in self.peers.values():

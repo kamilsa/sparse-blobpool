@@ -169,10 +169,17 @@ def _dispatch_event(
         )
 
     elif event.kind == "block":
+        # Select includable txs (all cells available) with configured inclusion rate
         includable = [tx for tx in node.pool.iter_all() if tx.cell_mask == ALL_ONES]
+        inclusion_rate = node.config.block_inclusion_rate
+        
+        # Apply inclusion rate filter, then respect blob budget
         selected: list[str] = []
         blob_budget = 6
         for tx in includable:
+            # inclusion_rate (default 0.99) simulates block builder including most available txs
+            if node.rng.random() > inclusion_rate:
+                continue
             if tx.blob_count <= blob_budget:
                 selected.append(tx.tx_hash)
                 blob_budget -= tx.blob_count
@@ -208,6 +215,8 @@ def _compile_results(node: Node) -> SimulationResult:
                 result.h4_disconnects += 1
             elif entry["reason"] == "h5_request_ratio":
                 result.h5_disconnects += 1
+            elif entry["reason"] == "h6_low_contribution":
+                result.h6_disconnects += 1
             if behavior == "honest":
                 result.false_positives += 1
 

@@ -150,7 +150,24 @@ DETECTION HEURISTICS
                              Peers that request without contributing are
                              consuming outbound bandwidth for free.
 
-  Scoring  Peer scoring      Mitigates: A.4, A.5 (low-value peers).
+  H6  Contribution tracking  Mitigates: A.4 (bandwidth leeching), A.5
+                             (availability starvation).
+                             Catches: R.5 (non_announcer), low-contribution
+                             peers.
+                             How: at block import time, record which peers
+                             announced each included tx before import.
+                             To avoid penalizing honest peers for not
+                             announcing attacker-fabricated txs, only
+                             txs with >= min_independent_peers announcers
+                             are counted (these represent real mempool
+                             propagation). After h6_min_sample_size
+                             qualifying txs are observed, disconnect
+                             peers whose contribution_rate
+                             (announced/opportunities) falls below
+                             h6_min_contribution_rate. Honest peers
+                             propagating the mempool will naturally
+                             announce most included txs.
+
                              Catches: R.4 (free_rider) via low score.
                              How: combines duration, contributions, failure
                              rate, announcer activity, request ratio,

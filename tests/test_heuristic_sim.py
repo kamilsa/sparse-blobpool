@@ -845,3 +845,191 @@ class TestTokenBucket:
         assert not node.pool.contains("tx3")
         rate_limited = [e for e in node.log if e["event"] == "reject_rate_limit"]
         assert len(rate_limited) == 1
+
+
+# ---------------------------------------------------------------------------
+# H6: Contribution tracking heuristic tests
+# ---------------------------------------------------------------------------
+
+
+class TestH6ContributionTracking:
+    """Tests for H6: contribution tracking based on block inclusion."""
+
+    def test_contribution_rate_calculation(self):
+        """PeerState.contribution_rate() correctly computes ratio."""
+        peer = PeerState("p1", "honest", 0.0)
+        assert peer.contribution_rate() == 0.0  # No opportunities yet
+        
+        peer.included_tx_opportunities = 10
+        peer.included_tx_announced = 7
+        assert peer.contribution_rate() == 0.7
+
+    def test_handle_block_tracks_opportunities(self):
+        """handle_block increments included_tx_opportunities for txs with multiple announcers."""
+        cfg = HeuristicConfig(h6_min_sample_size=100, min_independent_peers=2)
+        node = Node(cfg, seed=42)
+        node.add_peer(PeerState("p1", "honest", 0.0))
+        node.add_peer(PeerState("p2", "honest", 0.0))
+        node.add_peer(PeerState("p3", "honest", 0.0))
+        
+        # Add a tx announced by p1 and p2 (meets min_independent_peers=2)
+        node.handle_announce(
+            peer_id="p1",
+            tx_hash="tx1",
+            sender="s1",
+            nonce=0,
+            fee=1.5,
+            cell_mask=ALL_ONES,
+            is_provider=True,
+            exclusive=False,
+            t=1.0,
+        )
+        node.handle_announce(
+            peer_id="p2",
+            tx_hash="tx1",
+            sender="s1",
+            nonce=0,
+            fee=1.5,
+            cell_mask=ALL_ONES,
+            is_provider=True,
+            exclusive=False,
+            t=1.1,
+        )
+        
+        # Include tx in block
+        node.handle_block(["tx1"], t=10.0)
+        
+        # All peers get an opportunity, p1 and p2 get credit
+        p1 = node.peers["p1"]
+        p2 = node.peers["p2"]
+        p3 = node.peers["p3"]
+        assert p1.included_tx_opportunities == 1
+        assert p2.included_tx_opportunities == 1
+        assert p3.included_tx_opportunities == 1
+        assert p1.included_tx_announced == 1
+        assert p2.included_tx_announced == 1
+        assert p3.included_tx_announced == 0
+
+    def test_h6_disconnects_low_contribution_peer(self):
+        """Peer with contribution rate below threshold is disconnected after sample size."""
+        cfg = HeuristicConfig(h6_min_sample_size=3, h6_min_contribution_rate=0.3, min_independent_peers=2)
+        node = Node(cfg, seed=42)
+        node.add_peer(PeerState("good_peer", "honest", 0.0))
+        node.add_peer(PeerState("corroborator", "honest", 0.0))
+        node.add_peer(PeerState("bad_peer", "honest", 0.0))
+        
+        # Add and include 4 txs, announced by good_peer and corroborator (not bad_peer)
+        for i in range(4):
+            node.handle_announce(
+                peer_id="good_peer",
+                tx_hash=f"tx{i}",
+                sender=f"s{i}",
+                nonce=0,
+                fee=1.5,
+                cell_mask=ALL_ONES,
+                is_provider=True,
+                exclusive=False,
+                t=float(i),
+            )
+            node.handle_announce(
+                peer_id="corroborator",
+                tx_hash=f"tx{i}",
+                sender=f"s{i}",
+                nonce=0,
+                fee=1.5,
+                cell_mask=ALL_ONES,
+                is_provider=True,
+                exclusive=False,
+                t=float(i) + 0.1,
+            )
+        
+        node.handle_block(["tx0", "tx1", "tx2", "tx3"], t=10.0)
+        
+        # good_peer: 4/4 = 1.0 contribution rate (above threshold)
+        # corroborator: 4/4 = 1.0 contribution rate (above threshold)
+        # bad_peer: 0/4 = 0.0 contribution rate (below threshold)
+        good_peer = node.peers["good_peer"]
+        corroborator = node.peers["corroborator"]
+        bad_peer = node.peers["bad_peer"]
+        
+        assert not good_peer.disconnected
+        assert not corroborator.disconnected
+        assert bad_peer.disconnected
+        assert bad_peer.disconnect_reason == "h6_low_contribution"
+
+    def test_h6_does_not_disconnect_before_sample_size(self):
+        """Low contribution peer not disconnected until sample size reached."""
+        cfg = HeuristicConfig(h6_min_sample_size=10, h6_min_contribution_rate=0.3, min_independent_peers=2)
+        node = Node(cfg, seed=42)
+        node.add_peer(PeerState("bad_peer", "honest", 0.0))
+        node.add_peer(PeerState("good_peer", "honest", 0.0))
+        node.add_peer(PeerState("corroborator", "honest", 0.0))
+        
+        # Add 3 txs (below sample size of 10), each announced by good_peer and corroborator
+        for i in range(3):
+            node.handle_announce(
+                peer_id="good_peer",
+                tx_hash=f"tx{i}",
+                sender=f"s{i}",
+                nonce=0,
+                fee=1.5,
+                cell_mask=ALL_ONES,
+                is_provider=True,
+                exclusive=False,
+                t=float(i),
+            )
+            node.handle_announce(
+                peer_id="corroborator",
+                tx_hash=f"tx{i}",
+                sender=f"s{i}",
+                nonce=0,
+                fee=1.5,
+                cell_mask=ALL_ONES,
+                is_provider=True,
+                exclusive=False,
+                t=float(i) + 0.1,
+            )
+        
+        node.handle_block(["tx0", "tx1", "tx2"], t=10.0)
+        
+        # bad_peer has 0/3 contribution rate but sample size not reached
+        bad_peer = node.peers["bad_peer"]
+        assert not bad_peer.disconnected
+
+    def test_withholder_receives_from_global_stream(self):
+        """WithholderBehavior now announces txs from global stream, not fabricated ones."""
+        rng = random.Random(42)
+        withholder = WithholderBehavior("w1", rng, provider_prob=0.5)
+        
+        global_txs = _generate_test_global_txs(0.0, 10.0, tx_rate=2.0, rng=random.Random(99))
+        events = withholder.generate_events(
+            t_start=0.0,
+            t_end=10.0,
+            global_txs=global_txs,
+            coverage_prob=1.0,  # Receive all txs
+        )
+        
+        # All events should be announces using tx_hash from global stream
+        announces = [e for e in events if e.kind == "announce"]
+        global_hashes = {tx["tx_hash"] for tx in global_txs}
+        
+        for ann in announces:
+            assert ann.data["tx_hash"] in global_hashes, (
+                "Withholder should only announce txs from global stream"
+            )
+
+    def test_h6_integration_in_simulation(self):
+        """H6 disconnects non-announcers in full simulation."""
+        # non_announcer never announces, so contribution rate = 0
+        scenario = Scenario(
+            n_honest=10,
+            attackers=[(2, "non_announcer", {})],
+            tx_arrival_rate=2.0,
+            t_end=120.0,  # Enough time for sample size
+        )
+        cfg = HeuristicConfig(h6_min_sample_size=5, h6_min_contribution_rate=0.2)
+        result = run_simulation(cfg, scenario, seed=42)
+        
+        # non_announcer should be disconnected by H6 (or H5)
+        # At least some disconnects for non_announcer behavior
+        assert result.disconnects_by_behavior.get("non_announcer", 0) >= 1
