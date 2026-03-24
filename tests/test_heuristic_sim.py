@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import random
+from typing import Any
 
 from heuristic_sim.config import (
     ALL_ONES,
     CELLS_PER_BLOB,
     EvictionPolicy,
     HeuristicConfig,
+    MAINNET_BLOBS_PER_TX_DISTRIBUTION,
     Role,
     Scenario,
     columns_to_mask,
@@ -27,6 +29,41 @@ from heuristic_sim.peers import (
 )
 from heuristic_sim.pool import TxEntry, TxStore
 from heuristic_sim.runner import run_simulation
+
+
+def _generate_test_global_txs(
+    t_start: float,
+    t_end: float,
+    tx_rate: float = 2.0,
+    rng: random.Random | None = None,
+) -> list[dict[str, Any]]:
+    """Generate global transactions for testing."""
+    from hashlib import sha256
+    
+    if rng is None:
+        rng = random.Random(42)
+    
+    txs: list[dict[str, Any]] = []
+    t = t_start + rng.expovariate(tx_rate)
+    
+    while t < t_end:
+        sender = f"sender_{rng.randint(0, 999)}"
+        nonce = rng.randint(0, 15)
+        fee = 1.0 * rng.uniform(0.8, 3.0)
+        tx_hash = sha256(f"{sender}:{nonce}:{rng.random()}".encode()).hexdigest()[:16]
+        
+        txs.append({
+            "t_base": t,
+            "tx_hash": tx_hash,
+            "sender": sender,
+            "nonce": nonce,
+            "fee": fee,
+        })
+        
+        t += rng.expovariate(tx_rate)
+    
+    return txs
+
 
 # ---------------------------------------------------------------------------
 # Task 1: Event loop
@@ -71,6 +108,11 @@ class TestHeuristicConfig:
         assert mask_to_columns(mask) == [0, 3, 7]
         assert popcount(mask) == 3
         assert popcount(ALL_ONES) == 128
+
+    def test_mainnet_blob_distribution_is_normalized(self):
+        total = sum(weight for _blob_count, weight in MAINNET_BLOBS_PER_TX_DISTRIBUTION)
+        assert abs(total - 1.0) < 1e-9
+        assert [blob_count for blob_count, _w in MAINNET_BLOBS_PER_TX_DISTRIBUTION] == [1, 2, 3, 4, 5, 6]
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +228,13 @@ class TestPeerBehaviors:
     def test_honest_peer_generates_announcements_and_requests(self):
         rng = random.Random(42)
         peer = HonestBehavior(peer_id="h1", rng=rng)
-        events = peer.generate_events(t_start=0.0, t_end=10.0, tx_rate=1.0)
+        global_txs = _generate_test_global_txs(0.0, 10.0, tx_rate=2.0, rng=rng)
+        events = peer.generate_events(
+            t_end=10.0,
+            global_txs=global_txs,
+            coverage_prob=0.7,
+            blob_base_fee=1.0,
+        )
         assert len(events) > 0
         announces = [e for e in events if e.kind == "announce"]
         requests = [e for e in events if e.kind == "inbound_request"]
@@ -250,6 +298,24 @@ class TestPeerBehaviors:
         events = peer.generate_events(t_start=0.0, t_end=10.0, tx_rate=1.0)
         assert len(events) > 0
         assert all(e.kind == "inbound_request" for e in events)
+
+    def test_honest_blob_count_sampling_uses_configured_distribution(self):
+        rng = random.Random(123)
+        global_txs = _generate_test_global_txs(0.0, 5.0, tx_rate=5.0, rng=rng)
+        peer = HonestBehavior(
+            peer_id="h1",
+            rng=rng,
+            blobs_per_tx_distribution=((5, 1.0),),
+        )
+        events = peer.generate_events(
+            t_end=5.0,
+            global_txs=global_txs,
+            coverage_prob=1.0,
+            blob_base_fee=1.0,
+        )
+        announces = [e for e in events if e.kind == "announce"]
+        assert len(announces) > 0
+        assert all(e.data["blob_count"] == 5 for e in announces)
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +539,36 @@ class TestSimulation:
         )
         result = run_simulation(HeuristicConfig(), scenario, seed=42)
         assert result.h2_evictions > 0
+
+    def test_block_selection_respects_blob_budget(self):
+        from heuristic_sim.runner import _dispatch_event
+
+        cfg = HeuristicConfig()
+        node = Node(cfg, seed=42)
+        node.add_peer(PeerState("p1", "honest", 0.0))
+
+        for tx_hash, blob_count in (("tx1", 5), ("tx2", 3), ("tx3", 1)):
+            node.handle_announce(
+                peer_id="p1",
+                tx_hash=tx_hash,
+                sender=f"s_{tx_hash}",
+                nonce=0,
+                fee=2.0,
+                cell_mask=ALL_ONES,
+                is_provider=True,
+                exclusive=False,
+                t=0.0,
+                blob_count=blob_count,
+            )
+            tx = node.pool.get(tx_hash)
+            assert tx is not None
+            tx.cell_mask = ALL_ONES
+
+        _dispatch_event(Event(t=12.0, kind="block"), node, {}, EventLoop())
+
+        assert node.pool.get("tx1") is None
+        assert node.pool.get("tx3") is None
+        assert node.pool.get("tx2") is not None
 
 
 # ---------------------------------------------------------------------------

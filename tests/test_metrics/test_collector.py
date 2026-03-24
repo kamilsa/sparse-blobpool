@@ -139,6 +139,37 @@ class TestMetricsCollector:
         assert len(metrics.bandwidth_timeseries) == 1
         assert metrics.bandwidth_timeseries[0].timestamp == 2.0
 
+    def test_finalize_includes_neighbor_averaged_peer_scores(self) -> None:
+        sim = Simulator()
+        metrics = MetricsCollector(simulator=sim)
+
+        n1 = ActorId("node1")
+        n2 = ActorId("node2")
+        n3 = ActorId("node3")
+
+        for node in (n1, n2, n3):
+            metrics.register_node(node, "united states", custody_mask=0xFF)
+
+        metrics.register_peer_connection(n1, n2)
+        metrics.register_peer_connection(n2, n3)
+
+        tx_hash = TxHash("abc123")
+        for node in (n1, n2, n3):
+            metrics.record_tx_seen(node, tx_hash, Role.PROVIDER, ALL_ONES)
+
+        metrics.record_bandwidth(n1, n2, 1000, is_control=False)
+        metrics.record_bandwidth(n2, n1, 800, is_control=True)
+        metrics.record_bandwidth(n3, n2, 700, is_control=False)
+        metrics.record_bandwidth(n2, n3, 500, is_control=True)
+
+        results = metrics.finalize()
+
+        assert set(results.peer_scores) == {n1, n2, n3}
+        assert results.peer_scores[n1]["evaluator_count"] == 1
+        assert results.peer_scores[n2]["evaluator_count"] == 2
+        assert results.peer_scores[n3]["evaluator_count"] == 1
+        assert 0.0 <= float(results.peer_scores[n2]["composite_score"]) <= 1.0
+
 
 class TestSimulationResults:
     def test_to_dict(self) -> None:
@@ -155,3 +186,4 @@ class TestSimulationResults:
         assert "total_bandwidth_bytes" in result_dict
         assert "bandwidth_per_blob" in result_dict
         assert "observed_provider_ratio" in result_dict
+        assert "peer_scores" in result_dict

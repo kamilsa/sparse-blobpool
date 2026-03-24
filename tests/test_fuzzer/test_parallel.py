@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from pathlib import Path
 from random import Random
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+from sparse_blobpool.actors.adversaries.victim_selection import VictimSelectionStrategy
 from sparse_blobpool.config import SimulationConfig
 from sparse_blobpool.fuzzer.autopilot import run_fuzzer
 from sparse_blobpool.fuzzer.autopilot_with_attacks import run_fuzzer_with_attacks
@@ -20,7 +24,6 @@ from sparse_blobpool.fuzzer.parallel import (
     resolve_worker_count,
 )
 from sparse_blobpool.scenarios.attacks.registry import AttackRegistry, AttackScenario, AttackType
-from sparse_blobpool.actors.adversaries.victim_selection import VictimSelectionStrategy
 
 
 def _dummy_worker(manifest: RunManifest, label: str) -> CompletedRun:
@@ -150,4 +153,3 @@ def test_run_fuzzer_with_attacks_parallel_writes_expected_rows(tmp_path: Path) -
     assert len(runs) == 2
     assert all(run["scenario"] == "none" for run in runs)
     assert all(run["attack"]["type"] == "none" for run in runs)
-
