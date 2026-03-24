@@ -10,8 +10,8 @@ Two simulation systems for EIP-8070 sparse blobpool protocol, targeting differen
 
 Full multi-node discrete event simulation with actor model, geographic latency, CoDel queuing.
 
-- `core/` - Simulator engine, Actor base, Network with CoDel, BlockProducer
-- `actors/` - Node (eth/71 protocol in `honest.py`), adversaries with victim selection
+- `core/` - Simulator engine, Actor base, Network with CoDel
+- `actors/` - Node (eth/71 protocol in `honest.py`), BlockProducer, adversaries with victim selection
 - `protocol/` - Messages (NewPooledTransactionHashes, GetCells, Cells), commands, constants
 - `pool/` - Blobpool with RBF (10% bump), per-sender limits, size-based eviction
 - `metrics/` - Bandwidth, propagation, reconstruction, per-victim attack impact
@@ -56,6 +56,7 @@ just test              # Run all tests
 just test-heuristic    # Run heuristic sim tests
 just lint              # Format and lint
 just sim               # Run heuristic sim with all 6 attacks
+just sweep-param PARAM # Parameter sweep for one param
 just sweep             # Parameter sweep (all params)
 just describe          # Print attack/heuristic reference
 just fuzz              # Run fuzzer with dashboard (100 runs)

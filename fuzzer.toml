@@ -5,6 +5,7 @@
 max_runs = 1000              # Number of runs (omit for unlimited)
 duration_slots = 5           # Duration: use duration_secs, duration_slots, or duration_epochs
 master_seed = 42             # For reproducibility (omit for random)
+workers = 4                  # 0 or omit = use all CPU cores
 trace_on_anomaly_only = true # Only save traces for anomalies
 
 [output]
