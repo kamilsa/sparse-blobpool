@@ -71,9 +71,9 @@ class CompletedRun:
 
 
 def resolve_worker_count(workers: int | None) -> int:
-    if workers is None:
+    if workers is None or workers <= 0:
         return max(1, cpu_count() or 1)
-    return max(1, workers)
+    return workers
 
 
 def build_run_manifest(run_seed: int, run_rng: Random, config: FuzzerConfig) -> RunManifest | None:
@@ -157,4 +157,3 @@ def execute_manifests(
                 pending.pop(future)
                 yield future.result()
                 submit_next()
-

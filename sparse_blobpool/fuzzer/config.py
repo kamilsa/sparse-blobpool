@@ -136,6 +136,7 @@ class FuzzerConfig:
     overview_file: str = "runs.ndjson"
     trace_on_anomaly_only: bool = True
     master_seed: int | None = None
+    workers: int | None = None
 
     @classmethod
     def from_toml(cls, path: Path) -> FuzzerConfig:
@@ -226,4 +227,5 @@ class FuzzerConfig:
             overview_file=output.get("overview_file", "runs.ndjson"),
             trace_on_anomaly_only=execution.get("trace_on_anomaly_only", True),
             master_seed=execution.get("master_seed"),
+            workers=execution.get("workers"),
         )

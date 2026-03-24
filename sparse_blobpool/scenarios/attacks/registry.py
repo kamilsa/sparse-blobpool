@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from random import Random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from sparse_blobpool.actors.adversaries.victim_selection import (
     VictimSelectionConfig,
@@ -55,6 +55,7 @@ class AttackSelection:
     attack_type: AttackType
     victim_profile: VictimProfile | None
     attacker_count: int
+    attacker_nodes: list[str]
     attack_params: dict[str, object]
     metadata: dict[str, object]
 
@@ -202,6 +203,12 @@ class AttackRegistry:
                 if victim_count > 0:
                     victim_profile = selector.select(simulator, victim_count)
 
+        attacker_nodes: list[str] = []
+        if attacker_count > 0 and simulator is not None:
+            attacker_nodes = simulator.rng.sample(
+                [n.id for n in simulator.nodes], min(attacker_count, len(simulator.nodes))
+            )
+
         # Generate specific attack parameters from ranges
         attack_params = {}
         for key, value in selected_scenario.attack_params.items():
@@ -220,10 +227,12 @@ class AttackRegistry:
             attack_type=selected_scenario.attack_type,
             victim_profile=victim_profile,
             attacker_count=attacker_count,
+            attacker_nodes=attacker_nodes,
             attack_params=attack_params,
             metadata={
                 "scenario_weight": selected_scenario.weight,
                 "description": selected_scenario.description,
+                "attacker_nodes": attacker_nodes,
             },
         )
 
@@ -284,8 +293,7 @@ def create_attack_executor(
             case AttackType.SPAM_T1_1 | AttackType.SPAM_T1_2:
                 from sparse_blobpool.scenarios.attacks.spam import SpamAdversary, SpamScenarioConfig
 
-                # Select attacker nodes
-                attacker_nodes = sim.rng.sample(
+                attacker_nodes = attack_selection.attacker_nodes or sim.rng.sample(
                     [n.id for n in sim.nodes], min(attack_selection.attacker_count, len(sim.nodes))
                 )
 
@@ -323,7 +331,7 @@ def create_attack_executor(
                     WithholdingScenarioConfig,
                 )
 
-                attacker_nodes = sim.rng.sample(
+                attacker_nodes = attack_selection.attacker_nodes or sim.rng.sample(
                     [n.id for n in sim.nodes], min(attack_selection.attacker_count, len(sim.nodes))
                 )
 
@@ -366,7 +374,7 @@ def create_attack_executor(
                     TargetedPoisoningAdversary,
                 )
 
-                attacker_nodes = sim.rng.sample(
+                attacker_nodes = attack_selection.attacker_nodes or sim.rng.sample(
                     [n.id for n in sim.nodes], min(attack_selection.attacker_count, len(sim.nodes))
                 )
 
@@ -379,10 +387,14 @@ def create_attack_executor(
                     )
 
                 poisoning_config = PoisoningScenarioConfig(
-                    nonce_chain_length=attack_selection.attack_params.get("nonce_chain_length", 16),  # type: ignore
-                    injection_interval=attack_selection.attack_params.get(
-                        "injection_interval", 0.1
-                    ),  # type: ignore
+                    nonce_chain_length=cast(
+                        int,
+                        attack_selection.attack_params.get("nonce_chain_length", 16),
+                    ),
+                    injection_interval=cast(
+                        float,
+                        attack_selection.attack_params.get("injection_interval", 0.1),
+                    ),
                     attack_start_time=0.0,  # Start attacks immediately
                     victim_selection_config=victim_config,
                 )

@@ -14,12 +14,13 @@ from sparse_blobpool.fuzzer.executor import (
     determine_status,
     execute_baseline,
 )
-from sparse_blobpool.fuzzer.generator import (
-    config_to_dict,
-    generate_mempool_saturation_target,
-    generate_run_id,
-    generate_simulation_config,
-    validate_config,
+from sparse_blobpool.fuzzer.parallel import (
+    CompletedRun,
+    RunManifest,
+    build_run_manifest,
+    execute_manifests,
+    iter_run_manifests,
+    resolve_worker_count,
 )
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ _running = True
 
 
 def _handle_sigint(signum: int, frame: object) -> None:
+    del signum, frame
     global _running
     _running = False
 
@@ -58,8 +60,54 @@ def write_trace(
 
     config_with_seed = {**config, "seed": seed}
     (trace_dir / "config.json").write_text(json.dumps(config_with_seed, indent=2), encoding="utf-8")
-
     (trace_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+
+
+def _execute_baseline_manifest(
+    manifest: RunManifest,
+    anomaly_thresholds: object,
+) -> CompletedRun:
+    from sparse_blobpool.fuzzer.config import AnomalyThresholds
+
+    thresholds = anomaly_thresholds
+    if not isinstance(thresholds, AnomalyThresholds):
+        raise TypeError(f"Expected AnomalyThresholds, got {type(thresholds)!r}")
+
+    start_time = datetime.now(UTC)
+    wall_start = time.monotonic()
+    results, error = execute_baseline(
+        manifest.sim_config,
+        manifest.num_transactions,
+        manifest.simulated_seconds,
+    )
+    wall_end = time.monotonic()
+    end_time = datetime.now(UTC)
+
+    anomalies: list[Anomaly] = []
+    metrics_dict: dict[str, object] = {}
+    if results is not None:
+        anomalies = detect_anomalies(results, thresholds)
+        metrics_dict = results.to_dict()
+
+    return CompletedRun(
+        run_id=manifest.run_id,
+        seed=manifest.run_seed,
+        scenario="BASELINE",
+        status=determine_status(anomalies, error),
+        anomalies=[msg for _, msg in anomalies],
+        metrics=metrics_dict,
+        config=manifest.config_dict,
+        wall_clock_seconds=round(wall_end - wall_start, 2),
+        simulated_seconds=manifest.simulated_seconds,
+        timestamp_start=start_time.isoformat(),
+        timestamp_end=end_time.isoformat(),
+        error=str(error) if error is not None else None,
+    )
+
+
+def _build_manifest_for_seed(seed: int, config: FuzzerConfig) -> RunManifest | None:
+    run_rng = Random(seed)
+    return build_run_manifest(seed, run_rng, config)
 
 
 def run_fuzzer(config: FuzzerConfig) -> None:
@@ -69,158 +117,71 @@ def run_fuzzer(config: FuzzerConfig) -> None:
     signal.signal(signal.SIGINT, _handle_sigint)
 
     rng = Random(config.master_seed) if config.master_seed is not None else Random()
+    workers = resolve_worker_count(config.workers)
 
     config.output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Initialize SQLite database
     db = RunsDatabase(config.output_dir / "runs.db")
 
-    run_count = 0
-    while _running:
-        if config.max_runs is not None and run_count >= config.max_runs:
-            break
+    print(f"Running baseline fuzzer with {workers} worker(s)...")
 
-        run_seed = rng.randint(0, 2**31 - 1)
-        run_rng = Random(run_seed)
+    manifests = iter_run_manifests(config, rng, lambda: _running)
+    completed_count = 0
+    for completed in execute_manifests(
+        manifests,
+        _execute_baseline_manifest,
+        config.anomaly_thresholds,
+        max_workers=workers,
+    ):
+        save_run(db, completed.to_summary())
 
-        run_id = generate_run_id(run_rng)
-        saturation_target = generate_mempool_saturation_target(
-            run_rng, config.parameter_ranges.mempool_saturation_target
+        status_display = "OK" if completed.status == "success" else completed.status
+        print(
+            f"[{completed.run_id}] BASELINE seed={completed.seed} ... "
+            f"{status_display} ({completed.wall_clock_seconds:.1f}s)"
         )
 
-        sim_config = generate_simulation_config(
-            run_rng,
-            config.parameter_ranges,
-            config.simulation_duration,
-        )
-
-        # Calculate num_transactions from saturation target
-        num_slots = int(config.simulation_duration / sim_config.slot_duration)
-        num_transactions = max(
-            1, int(saturation_target * sim_config.max_blobs_per_block * num_slots)
-        )
-
-        is_valid, _validation_errors = validate_config(sim_config)
-        if not is_valid:
-            continue
-
-        start_time = datetime.now(UTC)
-        wall_start = time.monotonic()
-
-        results, error = execute_baseline(sim_config, num_transactions, config.simulation_duration)
-
-        wall_end = time.monotonic()
-        end_time = datetime.now(UTC)
-        wall_clock = wall_end - wall_start
-
-        anomalies: list[Anomaly] = []
-        metrics_dict: dict[str, object] = {}
-        if results is not None:
-            anomalies = detect_anomalies(results, config.anomaly_thresholds)
-            metrics_dict = results.to_dict()
-
-        status = determine_status(anomalies, error)
-
-        summary = {
-            "run_id": run_id,
-            "seed": run_seed,
-            "scenario": "BASELINE",
-            "status": status,
-            "anomalies": [msg for _, msg in anomalies],
-            "metrics": metrics_dict,
-            "config": config_to_dict(sim_config),
-            "wall_clock_seconds": round(wall_clock, 2),
-            "simulated_seconds": config.simulation_duration,
-            "timestamp_start": start_time.isoformat(),
-            "timestamp_end": end_time.isoformat(),
-        }
-
-        if error is not None:
-            summary["error"] = str(error)
-
-        save_run(db, summary)
-
-        status_display = "OK" if status == "success" else status
-        print(f"[{run_id}] BASELINE seed={run_seed} ... {status_display} ({wall_clock:.1f}s)")
-
-        should_trace = not config.trace_on_anomaly_only or not status.startswith("success")
+        should_trace = not config.trace_on_anomaly_only or completed.status != "success"
         if should_trace:
             write_trace(
-                config.output_dir, run_id, config_to_dict(sim_config), metrics_dict, run_seed
+                config.output_dir,
+                completed.run_id,
+                completed.config,
+                completed.metrics,
+                completed.seed,
             )
 
-        run_count += 1
+        completed_count += 1
+
+    if not _running:
+        print(f"\nInterrupted after completing {completed_count} run(s).")
 
 
 def replay_run(seed: int, config: FuzzerConfig) -> None:
-    run_rng = Random(seed)
-
-    run_id = generate_run_id(run_rng)
-    saturation_target = generate_mempool_saturation_target(
-        run_rng, config.parameter_ranges.mempool_saturation_target
-    )
-
-    sim_config = generate_simulation_config(
-        run_rng,
-        config.parameter_ranges,
-        config.simulation_duration,
-    )
-
-    # Calculate num_transactions from saturation target
-    num_slots = int(config.simulation_duration / sim_config.slot_duration)
-    num_transactions = max(1, int(saturation_target * sim_config.max_blobs_per_block * num_slots))
-
-    is_valid, _validation_errors = validate_config(sim_config)
-    if not is_valid:
-        print(f"[{run_id}] BASELINE seed={seed} ... INVALID (config failed validation)")
+    manifest = _build_manifest_for_seed(seed, config)
+    if manifest is None:
+        print(f"seed={seed} ... INVALID (config failed validation)")
         return
 
-    start_time = datetime.now(UTC)
-    wall_start = time.monotonic()
-
-    results, error = execute_baseline(sim_config, num_transactions, config.simulation_duration)
-
-    wall_end = time.monotonic()
-    end_time = datetime.now(UTC)
-    wall_clock = wall_end - wall_start
-
-    anomalies: list[Anomaly] = []
-    metrics_dict: dict[str, object] = {}
-    if results is not None:
-        anomalies = detect_anomalies(results, config.anomaly_thresholds)
-        metrics_dict = results.to_dict()
-
-    status = determine_status(anomalies, error)
+    completed = _execute_baseline_manifest(manifest, config.anomaly_thresholds)
 
     config.output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Initialize SQLite database
     db = RunsDatabase(config.output_dir / "runs.db")
-
-    summary = {
-        "run_id": run_id,
-        "seed": seed,
-        "scenario": "BASELINE",
-        "status": status,
-        "anomalies": [msg for _, msg in anomalies],
-        "metrics": metrics_dict,
-        "config": config_to_dict(sim_config),
-        "wall_clock_seconds": round(wall_clock, 2),
-        "simulated_seconds": config.simulation_duration,
-        "timestamp_start": start_time.isoformat(),
-        "timestamp_end": end_time.isoformat(),
-        "replay": True,
-    }
-
-    if error is not None:
-        summary["error"] = str(error)
-
+    summary = completed.to_summary()
+    summary["replay"] = True
     save_run(db, summary)
 
-    status_display = "OK" if status == "success" else status
-    print(f"[{run_id}] BASELINE seed={seed} ... {status_display} ({wall_clock:.1f}s) [REPLAY]")
-
-    write_trace(config.output_dir, run_id, config_to_dict(sim_config), metrics_dict, seed)
+    status_display = "OK" if completed.status == "success" else completed.status
+    print(
+        f"[{completed.run_id}] BASELINE seed={seed} ... "
+        f"{status_display} ({completed.wall_clock_seconds:.1f}s) [REPLAY]"
+    )
+    write_trace(
+        config.output_dir,
+        completed.run_id,
+        completed.config,
+        completed.metrics,
+        completed.seed,
+    )
 
 
 def main() -> None:
@@ -274,6 +235,11 @@ def main() -> None:
         help="Master seed for reproducibility",
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        help="Number of worker processes (default: use all CPU cores)",
+    )
+    parser.add_argument(
         "--trace-all",
         action="store_true",
         help="Write traces for all runs, not just anomalies",
@@ -317,6 +283,8 @@ def main() -> None:
             fuzzer_config.master_seed = args.seed
         if args.trace_all:
             fuzzer_config.trace_on_anomaly_only = False
+        if args.workers is not None:
+            fuzzer_config.workers = args.workers
         fuzzer_config.simulation_duration = duration
         fuzzer_config.output_dir = args.output_dir
     else:
@@ -328,6 +296,7 @@ def main() -> None:
             output_dir=args.output_dir,
             trace_on_anomaly_only=not args.trace_all,
             master_seed=args.seed,
+            workers=args.workers,
         )
 
     if args.serve:
