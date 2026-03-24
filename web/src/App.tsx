@@ -11,7 +11,9 @@ import {
   BarChart3,
   Terminal,
   ChevronDown,
-  Target
+  Target,
+  Users,
+  ArrowUpDown
 } from 'lucide-react'
 import {
   BarChart,
@@ -32,11 +34,22 @@ const API_BASE = ''
 interface AttackInfo {
   type: string
   attacker_count: number
+  attackers?: string[]
   victim_count: number
   victim_strategy: string | null
   victims: string[]
   params: Record<string, unknown>
   metadata: Record<string, unknown>
+}
+
+interface PeerScore {
+  peer_id: string
+  composite_score: number
+  contribution_score: number
+  responsiveness_score: number
+  reciprocity_score: number
+  availability_score: number
+  evaluator_count: number
 }
 
 interface RunSummary {
@@ -84,7 +97,7 @@ interface DashboardStats {
 function App() {
   const queryClient = useQueryClient()
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [drawerTab, setDrawerTab] = useState<'params' | 'metrics' | 'attack' | 'logs'>('params')
+  const [drawerTab, setDrawerTab] = useState<'params' | 'metrics' | 'scores' | 'attack' | 'logs'>('params')
   const [loadedRuns, setLoadedRuns] = useState<RunSummary[]>([])
   const [hasMore, setHasMore] = useState(true)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
@@ -411,6 +424,12 @@ function App() {
                 label="Metrics"
               />
               <TabButton
+                active={drawerTab === 'scores'}
+                onClick={() => setDrawerTab('scores')}
+                icon={<Users className="w-3.5 h-3.5" />}
+                label="Scores"
+              />
+              <TabButton
                 active={drawerTab === 'attack'}
                 onClick={() => setDrawerTab('attack')}
                 icon={<Target className="w-3.5 h-3.5" />}
@@ -477,6 +496,13 @@ function App() {
 
                   {drawerTab === 'metrics' && (
                     <MetricsDisplay metrics={runDetails.trace_metrics || runDetails.metrics} />
+                  )}
+
+                  {drawerTab === 'scores' && (
+                    <ScoreDisplay
+                      metrics={runDetails.trace_metrics || runDetails.metrics}
+                      attack={runDetails.attack || undefined}
+                    />
                   )}
 
                   {drawerTab === 'attack' && (
@@ -810,6 +836,155 @@ function MetricsDisplay({ metrics }: { metrics?: Record<string, unknown> }) {
       {columnCoverage && columnCoverage.length > 0 && (
         <ColumnCoverageChart coverage={columnCoverage} />
       )}
+    </div>
+  )
+}
+
+function ScoreDisplay({
+  metrics,
+  attack
+}: {
+  metrics?: Record<string, unknown>
+  attack?: AttackInfo
+}) {
+  const rawScores = metrics?.peer_scores as Record<string, Partial<PeerScore>> | undefined
+
+  const attackerFromMetadata = Array.isArray(attack?.metadata?.attacker_nodes)
+    ? attack?.metadata?.attacker_nodes as string[]
+    : []
+  const attackerIds = new Set<string>([...(attack?.attackers || []), ...attackerFromMetadata])
+  const victimIds = new Set<string>(attack?.victims || [])
+
+  const peerScores = useMemo<PeerScore[]>(() => {
+    if (!rawScores) return []
+    return Object.entries(rawScores).map(([peerId, values]) => ({
+      peer_id: peerId,
+      composite_score: Number(values.composite_score || 0),
+      contribution_score: Number(values.contribution_score || 0),
+      responsiveness_score: Number(values.responsiveness_score || 0),
+      reciprocity_score: Number(values.reciprocity_score || 0),
+      availability_score: Number(values.availability_score || 0),
+      evaluator_count: Number(values.evaluator_count || 0)
+    }))
+  }, [rawScores])
+
+  const [sortKey, setSortKey] = useState<keyof PeerScore>('composite_score')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+
+  const sorted = useMemo(() => {
+    return [...peerScores].sort((a, b) => {
+      const av = a[sortKey]
+      const bv = b[sortKey]
+      if (typeof av === 'number' && typeof bv === 'number') {
+        return sortDir === 'asc' ? av - bv : bv - av
+      }
+      const as = String(av)
+      const bs = String(bv)
+      return sortDir === 'asc' ? as.localeCompare(bs) : bs.localeCompare(as)
+    })
+  }, [peerScores, sortKey, sortDir])
+
+  const onSort = (key: keyof PeerScore) => {
+    if (sortKey === key) {
+      setSortDir(prev => (prev === 'desc' ? 'asc' : 'desc'))
+      return
+    }
+    setSortKey(key)
+    setSortDir('desc')
+  }
+
+  const roleForPeer = (peerId: string): string => {
+    const isAttacker = attackerIds.has(peerId)
+    const isVictim = victimIds.has(peerId)
+    if (isAttacker && isVictim) return 'malicious+victim'
+    if (isAttacker) return 'malicious'
+    if (isVictim) return 'victim'
+    return 'honest'
+  }
+
+  const scoreCell = (value: number) => (
+    <span className="font-mono text-xs text-slate-700">{value.toFixed(3)}</span>
+  )
+
+  if (!rawScores || peerScores.length === 0) {
+    return (
+      <div className="text-sm text-slate-400 text-center py-8">
+        No peer scores available for this run.
+      </div>
+    )
+  }
+
+  const HeaderButton = ({
+    label,
+    keyName
+  }: {
+    label: string
+    keyName: keyof PeerScore
+  }) => (
+    <button
+      className="flex items-center gap-1 text-xs uppercase tracking-wide hover:text-slate-700"
+      onClick={() => onSort(keyName)}
+    >
+      <span>{label}</span>
+      <ArrowUpDown className="w-3 h-3" />
+    </button>
+  )
+
+  return (
+    <div className="space-y-2">
+      <div className="text-xs text-slate-500">
+        Composite score is averaged from evaluations by connected neighbors.
+      </div>
+      <div className="overflow-x-auto border border-slate-200 rounded">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="bg-slate-50 text-left text-slate-500">
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Peer" keyName="peer_id" /></th>
+              <th className="px-3 py-2 font-medium text-center">Role</th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Composite" keyName="composite_score" /></th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Contribution" keyName="contribution_score" /></th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Responsiveness" keyName="responsiveness_score" /></th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Reciprocity" keyName="reciprocity_score" /></th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Availability" keyName="availability_score" /></th>
+              <th className="px-3 py-2 font-medium"><HeaderButton label="Evaluators" keyName="evaluator_count" /></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {sorted.map((peer) => {
+              const role = roleForPeer(peer.peer_id)
+              const roleClass =
+                role === 'malicious'
+                  ? 'text-red-700 bg-red-50'
+                  : role === 'victim'
+                    ? 'text-amber-700 bg-amber-50'
+                    : role === 'malicious+victim'
+                      ? 'text-purple-700 bg-purple-50'
+                      : 'text-green-700 bg-green-50'
+
+              return (
+                <tr key={peer.peer_id} className="hover:bg-slate-50">
+                  <td className="px-3 py-2">
+                    <span className="font-mono text-xs text-slate-700">{peer.peer_id}</span>
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    <span className={clsx('inline-flex rounded px-1.5 py-0.5 text-xs font-medium', roleClass)}>
+                      {role}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2">{scoreCell(peer.composite_score)}</td>
+                  <td className="px-3 py-2">{scoreCell(peer.contribution_score)}</td>
+                  <td className="px-3 py-2">{scoreCell(peer.responsiveness_score)}</td>
+                  <td className="px-3 py-2">{scoreCell(peer.reciprocity_score)}</td>
+                  <td className="px-3 py-2">{scoreCell(peer.availability_score)}</td>
+                  <td className="px-3 py-2">
+                    <span className="font-mono text-xs text-slate-700">{peer.evaluator_count}</span>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
