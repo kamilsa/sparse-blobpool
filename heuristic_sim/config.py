@@ -36,7 +36,8 @@ MAINNET_BLOBS_PER_TX_DISTRIBUTION = _normalize_blob_count_distribution(
 )
 
 # Mainnet blob transaction rate: ~6000 per day (March 2026 data)
-MAINNET_TX_ARRIVAL_RATE = 6000 / (24 * 3600)  # ≈ 0.0694 tx/s
+# Increased to 3x for load testing: ~18,000 per day
+MAINNET_TX_ARRIVAL_RATE = (6000 * 3) / (24 * 3600)  # ≈ 0.2083 tx/s
 
 
 def columns_to_mask(columns: list[int]) -> int:
