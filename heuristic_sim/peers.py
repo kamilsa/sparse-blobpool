@@ -77,37 +77,59 @@ class HonestBehavior(PeerBehavior):
         *,
         provider_prob: float = 0.15,
         custody_columns: int = 8,
+        blobs_per_tx_distribution: tuple[tuple[int, float], ...] = ((1, 1.0),),
     ) -> None:
         super().__init__(peer_id, rng)
         self.label = "honest"
         self.provider_prob = provider_prob
         self.custody = rng.sample(range(CELLS_PER_BLOB), custody_columns)
+        self.blobs_per_tx_distribution = blobs_per_tx_distribution
+
+    def _sample_blob_count(self) -> int:
+        p = self.rng.random()
+        acc = 0.0
+        for blob_count, weight in self.blobs_per_tx_distribution:
+            acc += weight
+            if p <= acc:
+                return blob_count
+        return self.blobs_per_tx_distribution[-1][0]
 
     def generate_events(self, **kwargs: Any) -> list[Event]:
-        t_start: float = kwargs["t_start"]
         t_end: float = kwargs["t_end"]
-        tx_rate: float = kwargs.get("tx_rate", 1.0)
+        coverage_prob: float = kwargs.get("coverage_prob", 0.70)
         blob_base_fee: float = kwargs.get("blob_base_fee", 1.0)
+        global_txs: list[dict[str, Any]] = kwargs.get("global_txs", [])
 
         events: list[Event] = []
-        t = t_start + self.rng.expovariate(tx_rate)
-        while t < t_end:
-            sender = f"sender_{self.rng.randint(0, 999)}"
-            nonce = self.rng.randint(0, 15)
-            fee = blob_base_fee * self.rng.uniform(0.8, 3.0)
+        
+        # Iterate through global transaction stream
+        for tx in global_txs:
+            # This peer receives the transaction with probability coverage_prob
+            if self.rng.random() > coverage_prob:
+                continue
+            
+            # Simulate network propagation delay
+            propagation_delay = self.rng.expovariate(5.0)
+            t = tx["t_base"] + propagation_delay
+            
+            sender = tx["sender"]
+            nonce = tx["nonce"]
+            fee = tx["fee"]
             is_provider = self.rng.random() < self.provider_prob
+            blob_count = self._sample_blob_count()
             cell_mask = ALL_ONES if is_provider else columns_to_mask(self.custody)
             events.append(
                 Event(
                     t=t,
                     kind="announce",
                     data={
-                        "tx_hash": self._make_tx_hash(sender, nonce),
+                        "tx_hash": tx["tx_hash"],
                         "sender": sender,
                         "nonce": nonce,
                         "fee": fee,
                         "cell_mask": cell_mask,
                         "is_provider": is_provider,
+                        "blob_count": blob_count,
                         "exclusive": False,
                         "peer_id": self.peer_id,
                     },
@@ -117,7 +139,7 @@ class HonestBehavior(PeerBehavior):
             requested_cols = self.rng.sample(range(CELLS_PER_BLOB), min(n_cols, CELLS_PER_BLOB))
             events.append(
                 Event(
-                    t=t + self.rng.uniform(0.05, 0.2),
+                    t=t + self.rng.uniform(0.1, 0.3),
                     kind="inbound_request",
                     data={
                         "columns": requested_cols,
@@ -125,7 +147,6 @@ class HonestBehavior(PeerBehavior):
                     },
                 )
             )
-            t += self.rng.expovariate(tx_rate)
         return events
 
     def respond_to_cell_request(

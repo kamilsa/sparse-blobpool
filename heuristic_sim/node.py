@@ -108,6 +108,7 @@ class Node:
         is_provider: bool,
         exclusive: bool,
         t: float,
+        blob_count: int = 1,
     ) -> list[Event]:
         follow_up: list[Event] = []
         peer = self.peers.get(peer_id)
@@ -159,6 +160,7 @@ class Node:
             fee=fee,
             first_seen=t,
             role=role,
+            blob_count=max(1, blob_count),
             cell_mask=0,
             announcers={peer_id},
         )
@@ -183,7 +185,7 @@ class Node:
         # H3: request cells with C_extra noise columns to detect withholders
         request_cols = self.compute_request_columns(is_provider=(role == Role.PROVIDER))
         peer.requests_sent_to += 1
-        peer.bytes_out += REQUEST_MSG_OVERHEAD + len(request_cols) * 2
+        peer.bytes_out += REQUEST_MSG_OVERHEAD + len(request_cols) * 2 * tx.blob_count
         follow_up.append(
             Event(
                 t=t + 0.1,
@@ -204,6 +206,7 @@ class Node:
                 "tx_hash": tx_hash,
                 "role": role.name,
                 "peer_id": peer_id,
+                "blob_count": tx.blob_count,
             }
         )
         return follow_up

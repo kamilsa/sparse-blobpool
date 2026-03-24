@@ -17,6 +17,7 @@ class TxEntry:
     fee: float
     first_seen: float
     role: Role
+    blob_count: int = 1
     cell_mask: int = 0
     announcers: set[str] = field(default_factory=set)
     evicted: bool = False

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from hashlib import sha256
 from typing import Any
 
 from heuristic_sim.config import ALL_ONES, HeuristicConfig, Scenario
@@ -15,6 +16,38 @@ from heuristic_sim.peers import (
 )
 
 
+def _generate_global_transactions(
+    scenario: Scenario,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    """Generate a global list of transactions that all honest peers sample from.
+    
+    Each transaction is available for any honest peer to receive with probability
+    coverage_prob. This simulates realistic P2P mempool redundancy where the same
+    transaction propagates through multiple peers.
+    """
+    txs: list[dict[str, Any]] = []
+    t = rng.expovariate(scenario.tx_arrival_rate)
+    
+    while t < scenario.t_end:
+        sender = f"sender_{rng.randint(0, 999)}"
+        nonce = rng.randint(0, 15)
+        fee = scenario.blob_base_fee * rng.uniform(0.8, 3.0)
+        tx_hash = sha256(f"{sender}:{nonce}:{rng.random()}".encode()).hexdigest()[:16]
+        
+        txs.append({
+            "t_base": t,
+            "tx_hash": tx_hash,
+            "sender": sender,
+            "nonce": nonce,
+            "fee": fee,
+        })
+        
+        t += rng.expovariate(scenario.tx_arrival_rate)
+    
+    return txs
+
+
 def _create_peers_and_events(
     scenario: Scenario,
     config: HeuristicConfig,
@@ -24,18 +57,30 @@ def _create_peers_and_events(
 ) -> dict[str, PeerBehavior]:
     """Wire up honest + attacker peers and schedule their initial events."""
     behaviors: dict[str, PeerBehavior] = {}
+    
+    # Generate global transaction stream that all honest peers sample from
+    global_txs = _generate_global_transactions(scenario, rng)
+    
     gen_kwargs: dict[str, Any] = {
         "t_start": 0.0,
         "t_end": scenario.t_end,
         "tx_rate": scenario.tx_arrival_rate,
         "blob_base_fee": scenario.blob_base_fee,
         "includability_discount": config.includability_discount,
+        "global_txs": global_txs,
+        "coverage_prob": config.coverage_prob,
     }
 
     n_outbound = round(scenario.n_honest * (1 - scenario.inbound_ratio))
     for i in range(scenario.n_honest):
         pid = f"honest_{i}"
-        behavior = HonestBehavior(pid, random.Random(rng.randint(0, 2**32)))
+        behavior = HonestBehavior(
+            pid,
+            random.Random(rng.randint(0, 2**32)),
+            provider_prob=config.provider_probability,
+            custody_columns=config.custody_columns,
+            blobs_per_tx_distribution=config.honest_blobs_per_tx_distribution,
+        )
         behaviors[pid] = behavior
         is_inbound = i >= n_outbound
         node.add_peer(PeerState(pid, "honest", 0.0, is_inbound=is_inbound))
@@ -87,6 +132,7 @@ def _dispatch_event(
             is_provider=d["is_provider"],
             exclusive=d["exclusive"],
             t=event.t,
+            blob_count=d.get("blob_count", 1),
         )
         for fu in follow_ups:
             loop.schedule(fu)
@@ -123,8 +169,15 @@ def _dispatch_event(
         )
 
     elif event.kind == "block":
-        includable = [tx.tx_hash for tx in node.pool.iter_all() if tx.cell_mask == ALL_ONES]
-        selected = includable[:6]
+        includable = [tx for tx in node.pool.iter_all() if tx.cell_mask == ALL_ONES]
+        selected: list[str] = []
+        blob_budget = 6
+        for tx in includable:
+            if tx.blob_count <= blob_budget:
+                selected.append(tx.tx_hash)
+                blob_budget -= tx.blob_count
+            if blob_budget == 0:
+                break
         node.handle_block(selected, event.t)
 
     elif event.kind == "score_peers":

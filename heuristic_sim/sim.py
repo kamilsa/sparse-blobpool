@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 
-from heuristic_sim.config import HeuristicConfig, Scenario
+from heuristic_sim.config import HeuristicConfig, MAINNET_TX_ARRIVAL_RATE, Scenario
 from heuristic_sim.runner import run_simulation
 
 DEFAULT_SCENARIO = Scenario(
@@ -24,7 +24,7 @@ DEFAULT_SCENARIO = Scenario(
         (2, "non_announcer", {}),
         (3, "selective_signaler", {"n_senders": 5, "txs_per_sender": 16}),
     ],
-    tx_arrival_rate=2.0,
+    tx_arrival_rate=MAINNET_TX_ARRIVAL_RATE,
     t_end=300.0,
 )
 

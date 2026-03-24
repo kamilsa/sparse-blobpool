@@ -13,6 +13,31 @@ ANNOUNCE_MSG_BYTES = 200
 CELL_BYTES = 2048
 REQUEST_MSG_OVERHEAD = 64
 
+# Mainnet 7d sample (Mar 2026): blob tx count by blobs-per-transaction.
+MAINNET_BLOBS_PER_TX_COUNTS: dict[int, int] = {
+    1: 25215,
+    2: 240,
+    3: 4699,
+    4: 345,
+    5: 11500,
+    6: 625,
+}
+
+
+def _normalize_blob_count_distribution(counts: dict[int, int]) -> tuple[tuple[int, float], ...]:
+    total = sum(counts.values())
+    if total <= 0:
+        return ((1, 1.0),)
+    return tuple((blob_count, count / total) for blob_count, count in sorted(counts.items()))
+
+
+MAINNET_BLOBS_PER_TX_DISTRIBUTION = _normalize_blob_count_distribution(
+    MAINNET_BLOBS_PER_TX_COUNTS
+)
+
+# Mainnet blob transaction rate: ~6000 per day (March 2026 data)
+MAINNET_TX_ARRIVAL_RATE = 6000 / (24 * 3600)  # ≈ 0.0694 tx/s
+
 
 def columns_to_mask(columns: list[int]) -> int:
     mask = 0
@@ -64,6 +89,10 @@ class HeuristicConfig:
     age_weight: float = 0.5
     max_announcements_per_second: float = 100.0
     burst_allowance: int = 50
+    coverage_prob: float = 0.70
+    honest_blobs_per_tx_distribution: tuple[tuple[int, float], ...] = field(
+        default_factory=lambda: MAINNET_BLOBS_PER_TX_DISTRIBUTION
+    )
 
 
 PRESETS: dict[str, HeuristicConfig] = {
