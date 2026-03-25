@@ -11,21 +11,21 @@ from __future__ import annotations
 import argparse
 import sys
 
-from heuristic_sim.config import HeuristicConfig, Scenario
+from heuristic_sim.config import MAINNET_TX_ARRIVAL_RATE, HeuristicConfig, Scenario
 from heuristic_sim.runner import run_simulation
 
 DEFAULT_SCENARIO = Scenario(
     n_honest=30,
     attackers=[
-        (5, "withholder", {"random_fail_rate": 0.5}),
-        (3, "selective_signaler", {"n_senders": 5, "txs_per_sender": 16}),
         (3, "spammer", {"rate": 5.0, "below_includability": True}),
+        (3, "withholder", {"random_fail_rate": 1.0}),
         (2, "spoofer", {}),
         (2, "free_rider", {}),
         (2, "non_announcer", {}),
+        (3, "selective_signaler", {"n_senders": 5, "txs_per_sender": 16}),
     ],
-    tx_arrival_rate=2.0,
-    t_end=120.0,
+    tx_arrival_rate=MAINNET_TX_ARRIVAL_RATE,
+    t_end=600.0,
 )
 
 SWEEP_RANGES: dict[str, list[float]] = {
@@ -70,7 +70,7 @@ def print_sweep_table(param: str, results: list[tuple[float, object]]) -> None:
     print(f"{'=' * 90}")
     header = (
         f"{'Value':<12} {'Accepted':<10} {'H1 Rej':<8} {'H2 Evict':<10} "
-        f"{'H4':<10} {'H5':<10} {'FP':<5}"
+        f"{'H4':<10} {'H5':<10} {'H6':<10} {'Detected':<12} {'FP':<5}"
     )
     print(header)
     print("-" * len(header))
@@ -81,10 +81,14 @@ def print_sweep_table(param: str, results: list[tuple[float, object]]) -> None:
         )
         h4_str = f"{result.h4_disconnects}/{h4_total}" if h4_total else str(result.h4_disconnects)
         h5_str = f"{result.h5_disconnects}/{h5_total}" if h5_total else str(result.h5_disconnects)
+        attacker_total = sum(n for b, n in result.peer_counts.items() if b != "honest")
+        detected_total = sum(n for b, n in result.disconnects_by_behavior.items() if b != "honest")
+        det_str = f"{detected_total}/{attacker_total}"
         print(
             f"{val:<12} {result.total_accepted:<10} {result.h1_rejections:<8} "
             f"{result.h2_evictions:<10} {h4_str:<10} "
-            f"{h5_str:<10} {result.false_positives:<5}"
+            f"{h5_str:<10} {result.h6_disconnects:<10} {det_str:<12} "
+            f"{result.false_positives:<5}"
         )
 
 
