@@ -182,21 +182,20 @@ class Node:
             )
         )
 
-        # H3: request cells with C_extra noise columns to detect withholders
-        # Only add probe columns when requesting from a peer that claims provider.
-        # Samplers legitimately only have custody columns, so probing them would
-        # cause false positives for honest samplers.
-        if is_provider:
-            # Provider claim: request all columns. H3 probes are implicit since
-            # we request everything and track failures on non-custody columns.
+        # H3: Column request logic per EIP-8070 spec.
+        # Our node's role (provider/sampler) determines what we request:
+        # - Provider role (p=0.15): request all 128 columns
+        # - Sampler role (p=0.85): request custody + C_extra random columns
+        #   (C_extra probes only make sense against provider-claim peers who
+        #    should have all columns; samplers legitimately lack non-custody data)
+        if role == Role.PROVIDER:
             request_cols = list(range(CELLS_PER_BLOB))
         else:
-            # Sampler claim: request what we need based on our role
-            if role == Role.PROVIDER:
-                # We need all data, request all
-                request_cols = list(range(CELLS_PER_BLOB))
+            if is_provider:
+                # Sampler requesting from provider: custody + C_extra probes
+                request_cols = self.compute_request_columns(is_provider=False)
             else:
-                # We're sampler, only need custody columns
+                # Sampler requesting from sampler: only custody columns
                 request_cols = mask_to_columns(self.custody_mask)
         
         peer.requests_sent_to += 1
