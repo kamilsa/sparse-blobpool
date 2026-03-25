@@ -38,6 +38,7 @@ MAINNET_BLOBS_PER_TX_DISTRIBUTION = _normalize_blob_count_distribution(
 # Mainnet blob transaction rate: ~6000 per day (March 2026 data)
 # Increased to 3x for load testing: ~18,000 per day
 MAINNET_TX_ARRIVAL_RATE = (6000 * 3) / (24 * 3600)  # ≈ 0.2083 tx/s
+MAINNET_TX_ARRIVAL_RATE_1X = 6000 / (24 * 3600)  # ≈ 0.0694 tx/s (actual mainnet)
 
 
 def columns_to_mask(columns: list[int]) -> int:
@@ -94,9 +95,10 @@ class HeuristicConfig:
     honest_blobs_per_tx_distribution: tuple[tuple[int, float], ...] = field(
         default_factory=lambda: MAINNET_BLOBS_PER_TX_DISTRIBUTION
     )
-    # H6: contribution tracking - disconnect low-contribution peers
-    h6_min_sample_size: int = 20  # Minimum included txs before evaluating
-    h6_min_contribution_rate: float = 0.3  # Peer must announce ≥30% of included txs
+    # H6: EMA-based contribution tracking
+    h6_ema_alpha: float = 0.05  # EMA smoothing factor
+    h6_ema_disconnect_threshold: float = 0.05  # Disconnect when EMA score falls below this
+    h6_warmup_blocks: int = 50  # Minimum blocks before evaluating H6 (~600s at 12s blocks)
     block_inclusion_rate: float = 0.99  # 99% of available txs from global stream included
 
 

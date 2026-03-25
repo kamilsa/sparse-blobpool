@@ -25,7 +25,7 @@ DEFAULT_SCENARIO = Scenario(
         (3, "selective_signaler", {"n_senders": 5, "txs_per_sender": 16}),
     ],
     tx_arrival_rate=MAINNET_TX_ARRIVAL_RATE,
-    t_end=600.0,
+    t_end=1800.0,
 )
 
 

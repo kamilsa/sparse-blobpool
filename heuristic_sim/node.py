@@ -329,42 +329,42 @@ class Node:
         return []
 
     def handle_block(self, included_txs: list[str], t: float) -> list[Event]:
-        """Process block inclusion and track H6 contribution metrics.
+        """Process block inclusion and update H6 EMA contribution scores.
         
-        H6 tracks whether peers contribute to propagation of eventually-included txs.
-        We only count "opportunities" for txs that had multiple announcers, as these
-        represent real mempool propagation (not exclusive attacker txs).
+        For each block, every non-disconnected peer's EMA score is updated:
+          score = (1 - alpha) * score + alpha * blockInclusions
+        where blockInclusions is the number of included txs that peer announced.
+        Peers whose score decays below h6_ema_disconnect_threshold are disconnected.
         """
         follow_up: list[Event] = []
         
+        # Count per-peer inclusions for this block
+        peer_inclusions: dict[str, int] = {}
         for tx_hash in included_txs:
             tx = self.pool.get(tx_hash)
             if tx is not None:
-                # H6: Only count opportunity for txs with multiple announcers
-                # This excludes exclusive attacker txs that honest peers couldn't know about
-                if len(tx.announcers) >= self.config.min_independent_peers:
-                    for peer_id, peer in self.peers.items():
-                        if peer.disconnected:
-                            continue
-                        peer.included_tx_opportunities += 1
-                        if peer_id in tx.announcers:
-                            peer.included_tx_announced += 1
-                
-                # Always credit peers that announced (for scoring, not H6)
                 for peer_id in tx.announcers:
                     peer = self.peers.get(peer_id)
                     if peer and not peer.disconnected:
+                        peer_inclusions[peer_id] = peer_inclusions.get(peer_id, 0) + 1
                         peer.included_contributions += 1
                 
                 self.pool.remove(tx_hash)
         
-        # H6: Check for low-contribution peers after sufficient sample
+        alpha = self.config.h6_ema_alpha
         for peer_id, peer in self.peers.items():
             if peer.disconnected:
                 continue
-            if peer.included_tx_opportunities >= self.config.h6_min_sample_size:
-                if peer.contribution_rate() < self.config.h6_min_contribution_rate:
-                    self.disconnect_peer(peer_id, "h6_low_contribution", t)
+            block_inclusions = peer_inclusions.get(peer_id, 0)
+            peer.ema_inclusion_score = (1 - alpha) * peer.ema_inclusion_score + alpha * block_inclusions
+            peer.blocks_seen += 1
+            
+            # H6: disconnect low-EMA peers after warmup
+            if (
+                peer.blocks_seen >= self.config.h6_warmup_blocks
+                and peer.ema_inclusion_score < self.config.h6_ema_disconnect_threshold
+            ):
+                self.disconnect_peer(peer_id, "h6_low_contribution", t)
         
         self.pool_snapshots.append((t, self.pool.count))
         return follow_up

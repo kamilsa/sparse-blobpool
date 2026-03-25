@@ -3,6 +3,8 @@ from __future__ import annotations
 import random
 from typing import Any
 
+import pytest
+
 from heuristic_sim.config import (
     ALL_ONES,
     CELLS_PER_BLOB,
@@ -853,146 +855,94 @@ class TestTokenBucket:
 
 
 class TestH6ContributionTracking:
-    """Tests for H6: contribution tracking based on block inclusion."""
+    """Tests for H6: EMA-based contribution tracking based on block inclusion."""
 
-    def test_contribution_rate_calculation(self):
-        """PeerState.contribution_rate() correctly computes ratio."""
-        peer = PeerState("p1", "honest", 0.0)
-        assert peer.contribution_rate() == 0.0  # No opportunities yet
-        
-        peer.included_tx_opportunities = 10
-        peer.included_tx_announced = 7
-        assert peer.contribution_rate() == 0.7
-
-    def test_handle_block_tracks_opportunities(self):
-        """handle_block increments included_tx_opportunities for txs with multiple announcers."""
-        cfg = HeuristicConfig(h6_min_sample_size=100, min_independent_peers=2)
+    def test_ema_score_updates_on_block(self):
+        """EMA score increases when peer contributes to included txs."""
+        cfg = HeuristicConfig(h6_ema_alpha=0.05, h6_ema_disconnect_threshold=0.01, h6_warmup_blocks=100)
         node = Node(cfg, seed=42)
         node.add_peer(PeerState("p1", "honest", 0.0))
         node.add_peer(PeerState("p2", "honest", 0.0))
-        node.add_peer(PeerState("p3", "honest", 0.0))
         
-        # Add a tx announced by p1 and p2 (meets min_independent_peers=2)
+        # Add a tx announced by p1 and p2
         node.handle_announce(
-            peer_id="p1",
-            tx_hash="tx1",
-            sender="s1",
-            nonce=0,
-            fee=1.5,
-            cell_mask=ALL_ONES,
-            is_provider=True,
-            exclusive=False,
-            t=1.0,
+            peer_id="p1", tx_hash="tx1", sender="s1", nonce=0,
+            fee=1.5, cell_mask=ALL_ONES, is_provider=True, exclusive=False, t=1.0,
         )
         node.handle_announce(
-            peer_id="p2",
-            tx_hash="tx1",
-            sender="s1",
-            nonce=0,
-            fee=1.5,
-            cell_mask=ALL_ONES,
-            is_provider=True,
-            exclusive=False,
-            t=1.1,
+            peer_id="p2", tx_hash="tx1", sender="s1", nonce=0,
+            fee=1.5, cell_mask=ALL_ONES, is_provider=True, exclusive=False, t=1.1,
         )
         
-        # Include tx in block
         node.handle_block(["tx1"], t=10.0)
         
-        # All peers get an opportunity, p1 and p2 get credit
         p1 = node.peers["p1"]
         p2 = node.peers["p2"]
-        p3 = node.peers["p3"]
-        assert p1.included_tx_opportunities == 1
-        assert p2.included_tx_opportunities == 1
-        assert p3.included_tx_opportunities == 1
-        assert p1.included_tx_announced == 1
-        assert p2.included_tx_announced == 1
-        assert p3.included_tx_announced == 0
+        # Both announced tx1: EMA = 0.05 * 1 = 0.05
+        assert p1.ema_inclusion_score == pytest.approx(0.05)
+        assert p2.ema_inclusion_score == pytest.approx(0.05)
 
-    def test_h6_disconnects_low_contribution_peer(self):
-        """Peer with contribution rate below threshold is disconnected after sample size."""
-        cfg = HeuristicConfig(h6_min_sample_size=3, h6_min_contribution_rate=0.3, min_independent_peers=2)
+    def test_ema_score_decays_without_contributions(self):
+        """EMA score decays toward zero for non-contributing peers."""
+        cfg = HeuristicConfig(h6_ema_alpha=0.05, h6_ema_disconnect_threshold=0.001, h6_warmup_blocks=100)
+        node = Node(cfg, seed=42)
+        node.add_peer(PeerState("p1", "honest", 0.0))
+        # Give p1 an initial score
+        node.peers["p1"].ema_inclusion_score = 1.0
+        
+        # Several empty blocks
+        for i in range(10):
+            node.handle_block([], t=float(i * 12))
+        
+        # Score should decay: 1.0 * (0.95)^10 ≈ 0.5987
+        assert node.peers["p1"].ema_inclusion_score == pytest.approx(0.95 ** 10, rel=1e-4)
+
+    def test_h6_disconnects_low_ema_peer(self):
+        """Peer with decayed EMA score is disconnected after warmup."""
+        cfg = HeuristicConfig(h6_ema_alpha=0.05, h6_ema_disconnect_threshold=0.1, h6_warmup_blocks=3)
         node = Node(cfg, seed=42)
         node.add_peer(PeerState("good_peer", "honest", 0.0))
-        node.add_peer(PeerState("corroborator", "honest", 0.0))
         node.add_peer(PeerState("bad_peer", "honest", 0.0))
         
-        # Add and include 4 txs, announced by good_peer and corroborator (not bad_peer)
-        for i in range(4):
+        # Add txs announced by good_peer only, include them over multiple blocks
+        for i in range(5):
             node.handle_announce(
-                peer_id="good_peer",
-                tx_hash=f"tx{i}",
-                sender=f"s{i}",
-                nonce=0,
-                fee=1.5,
-                cell_mask=ALL_ONES,
-                is_provider=True,
-                exclusive=False,
-                t=float(i),
-            )
-            node.handle_announce(
-                peer_id="corroborator",
-                tx_hash=f"tx{i}",
-                sender=f"s{i}",
-                nonce=0,
-                fee=1.5,
-                cell_mask=ALL_ONES,
-                is_provider=True,
-                exclusive=False,
-                t=float(i) + 0.1,
+                peer_id="good_peer", tx_hash=f"tx{i}", sender=f"s{i}", nonce=0,
+                fee=1.5, cell_mask=ALL_ONES, is_provider=True, exclusive=False, t=float(i),
             )
         
-        node.handle_block(["tx0", "tx1", "tx2", "tx3"], t=10.0)
+        # Include txs across multiple blocks to pass warmup
+        node.handle_block(["tx0"], t=12.0)
+        node.handle_block(["tx1"], t=24.0)
+        node.handle_block(["tx2"], t=36.0)
+        node.handle_block(["tx3"], t=48.0)
+        node.handle_block(["tx4"], t=60.0)
         
-        # good_peer: 4/4 = 1.0 contribution rate (above threshold)
-        # corroborator: 4/4 = 1.0 contribution rate (above threshold)
-        # bad_peer: 0/4 = 0.0 contribution rate (below threshold)
         good_peer = node.peers["good_peer"]
-        corroborator = node.peers["corroborator"]
         bad_peer = node.peers["bad_peer"]
         
         assert not good_peer.disconnected
-        assert not corroborator.disconnected
         assert bad_peer.disconnected
         assert bad_peer.disconnect_reason == "h6_low_contribution"
 
-    def test_h6_does_not_disconnect_before_sample_size(self):
-        """Low contribution peer not disconnected until sample size reached."""
-        cfg = HeuristicConfig(h6_min_sample_size=10, h6_min_contribution_rate=0.3, min_independent_peers=2)
+    def test_h6_does_not_disconnect_before_warmup(self):
+        """Low EMA peer not disconnected until warmup blocks reached."""
+        cfg = HeuristicConfig(h6_ema_alpha=0.05, h6_ema_disconnect_threshold=0.1, h6_warmup_blocks=10)
         node = Node(cfg, seed=42)
         node.add_peer(PeerState("bad_peer", "honest", 0.0))
         node.add_peer(PeerState("good_peer", "honest", 0.0))
-        node.add_peer(PeerState("corroborator", "honest", 0.0))
         
-        # Add 3 txs (below sample size of 10), each announced by good_peer and corroborator
-        for i in range(3):
-            node.handle_announce(
-                peer_id="good_peer",
-                tx_hash=f"tx{i}",
-                sender=f"s{i}",
-                nonce=0,
-                fee=1.5,
-                cell_mask=ALL_ONES,
-                is_provider=True,
-                exclusive=False,
-                t=float(i),
-            )
-            node.handle_announce(
-                peer_id="corroborator",
-                tx_hash=f"tx{i}",
-                sender=f"s{i}",
-                nonce=0,
-                fee=1.5,
-                cell_mask=ALL_ONES,
-                is_provider=True,
-                exclusive=False,
-                t=float(i) + 0.1,
-            )
+        # Add tx announced only by good_peer
+        node.handle_announce(
+            peer_id="good_peer", tx_hash="tx0", sender="s0", nonce=0,
+            fee=1.5, cell_mask=ALL_ONES, is_provider=True, exclusive=False, t=1.0,
+        )
         
-        node.handle_block(["tx0", "tx1", "tx2"], t=10.0)
+        # Only 3 blocks (below warmup of 10)
+        node.handle_block(["tx0"], t=12.0)
+        node.handle_block([], t=24.0)
+        node.handle_block([], t=36.0)
         
-        # bad_peer has 0/3 contribution rate but sample size not reached
         bad_peer = node.peers["bad_peer"]
         assert not bad_peer.disconnected
 
@@ -1016,17 +966,15 @@ class TestH6ContributionTracking:
             assert ann.data["cell_mask"] == ALL_ONES
 
     def test_h6_integration_in_simulation(self):
-        """H6 disconnects non-announcers in full simulation."""
-        # non_announcer never announces, so contribution rate = 0
+        """H6 disconnects non-announcers in full simulation via EMA decay."""
         scenario = Scenario(
             n_honest=10,
             attackers=[(2, "non_announcer", {})],
             tx_arrival_rate=2.0,
-            t_end=120.0,  # Enough time for sample size
+            t_end=120.0,
         )
-        cfg = HeuristicConfig(h6_min_sample_size=5, h6_min_contribution_rate=0.2)
+        cfg = HeuristicConfig(h6_ema_alpha=0.05, h6_ema_disconnect_threshold=0.1, h6_warmup_blocks=5)
         result = run_simulation(cfg, scenario, seed=42)
         
         # non_announcer should be disconnected by H6 (or H5)
-        # At least some disconnects for non_announcer behavior
         assert result.disconnects_by_behavior.get("non_announcer", 0) >= 1

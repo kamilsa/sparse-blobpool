@@ -32,9 +32,9 @@ class PeerState:
     disconnected: bool = False
     disconnect_reason: str = ""
     disconnect_time: float = 0.0
-    # H6: track contribution to included transactions
-    included_tx_opportunities: int = 0  # txs seen by node before block that were included
-    included_tx_announced: int = 0  # of those, how many this peer announced
+    # H6: EMA-based contribution score
+    ema_inclusion_score: float = 0.0
+    blocks_seen: int = 0
 
     def record_random_column_result(self, success: bool) -> None:
         self._random_col_results.append(success)
@@ -51,11 +51,6 @@ class PeerState:
             return 0.0
         return self.provider_announcements / total
 
-    def contribution_rate(self) -> float:
-        """H6: fraction of includable txs that this peer announced."""
-        if self.included_tx_opportunities == 0:
-            return 0.0
-        return self.included_tx_announced / self.included_tx_opportunities
 
 
 class PeerBehavior:

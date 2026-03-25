@@ -154,19 +154,15 @@ DETECTION HEURISTICS
                              (availability starvation).
                              Catches: R.5 (non_announcer), low-contribution
                              peers.
-                             How: at block import time, record which peers
-                             announced each included tx before import.
-                             To avoid penalizing honest peers for not
-                             announcing attacker-fabricated txs, only
-                             txs with >= min_independent_peers announcers
-                             are counted (these represent real mempool
-                             propagation). After h6_min_sample_size
-                             qualifying txs are observed, disconnect
-                             peers whose contribution_rate
-                             (announced/opportunities) falls below
-                             h6_min_contribution_rate. Honest peers
-                             propagating the mempool will naturally
-                             announce most included txs.
+                             How: maintains an EMA (Exponential Moving Average)
+                             of per-block inclusion contributions. For each
+                             block: score = (1-alpha)*score + alpha*inclusions,
+                             where inclusions = number of block txs the peer
+                             announced. After h6_warmup_blocks, disconnect peers
+                             whose EMA score falls below
+                             h6_ema_disconnect_threshold. Productive peers
+                             naturally maintain high scores; inactive peers
+                             decay toward zero.
 
                              Catches: R.4 (free_rider) via low score.
                              How: combines duration, contributions, failure

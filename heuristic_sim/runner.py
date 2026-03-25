@@ -4,7 +4,7 @@ import random
 from hashlib import sha256
 from typing import Any
 
-from heuristic_sim.config import ALL_ONES, HeuristicConfig, Scenario
+from heuristic_sim.config import HeuristicConfig, Scenario
 from heuristic_sim.events import Event, EventLoop
 from heuristic_sim.metrics import SimulationResult
 from heuristic_sim.node import Node
@@ -170,15 +170,13 @@ def _dispatch_event(
         )
 
     elif event.kind == "block":
-        # Select includable txs (all cells available) with configured inclusion rate
-        includable = [tx for tx in node.pool.iter_all() if tx.cell_mask == ALL_ONES]
+        # Select txs from pool for block inclusion.
+        # In the real protocol, EL includes txs from mempool; DA is handled by CL.
         inclusion_rate = node.config.block_inclusion_rate
         
-        # Apply inclusion rate filter, then respect blob budget
         selected: list[str] = []
         blob_budget = 6
-        for tx in includable:
-            # inclusion_rate (default 0.99) simulates block builder including most available txs
+        for tx in node.pool.iter_all():
             if node.rng.random() > inclusion_rate:
                 continue
             if tx.blob_count <= blob_budget:
