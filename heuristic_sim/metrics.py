@@ -15,6 +15,10 @@ class SimulationResult:
     h6_disconnects: int = 0
     rate_limit_rejections: int = 0
     disconnects_by_behavior: dict[str, int] = field(default_factory=dict)
+    # Per-behavior per-heuristic disconnect counts
+    h4_by_behavior: dict[str, int] = field(default_factory=dict)
+    h5_by_behavior: dict[str, int] = field(default_factory=dict)
+    h6_by_behavior: dict[str, int] = field(default_factory=dict)
     false_positives: int = 0
     detection_latencies: dict[str, list[float]] = field(default_factory=dict)
     peer_scores: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
@@ -46,9 +50,9 @@ class SimulationResult:
             det_str = f"{detected}/{total}" if total > 0 else "0"
             h1 = str(self.h1_rejections) if behavior == "spammer" else "-"
             h2 = str(self.h2_evictions) if behavior == "selective_signaler" else "-"
-            h4 = str(self.h4_disconnects) if behavior in ("withholder", "spoofer") else "-"
-            h5 = str(self.h5_disconnects) if behavior in ("free_rider", "non_announcer") else "-"
-            h6 = str(self.h6_disconnects) if behavior in ("withholder", "spoofer", "non_announcer") else "-"
+            h4 = str(self.h4_by_behavior.get(behavior, 0)) if self.h4_by_behavior.get(behavior, 0) else "-"
+            h5 = str(self.h5_by_behavior.get(behavior, 0)) if self.h5_by_behavior.get(behavior, 0) else "-"
+            h6 = str(self.h6_by_behavior.get(behavior, 0)) if self.h6_by_behavior.get(behavior, 0) else "-"
             fp = str(self.false_positives) if behavior == "honest" else "-"
             lines.append(
                 f"{behavior:<20} {total:<8} {det_str:<12} "

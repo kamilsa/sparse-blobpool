@@ -996,27 +996,24 @@ class TestH6ContributionTracking:
         bad_peer = node.peers["bad_peer"]
         assert not bad_peer.disconnected
 
-    def test_withholder_receives_from_global_stream(self):
-        """WithholderBehavior now announces txs from global stream, not fabricated ones."""
+    def test_withholder_generates_unique_txs(self):
+        """WithholderBehavior generates its own unique transactions."""
         rng = random.Random(42)
-        withholder = WithholderBehavior("w1", rng, provider_prob=0.5)
+        withholder = WithholderBehavior("w1", rng)
         
-        global_txs = _generate_test_global_txs(0.0, 10.0, tx_rate=2.0, rng=random.Random(99))
         events = withholder.generate_events(
             t_start=0.0,
             t_end=10.0,
-            global_txs=global_txs,
-            coverage_prob=1.0,  # Receive all txs
+            tx_rate=2.0,
+            blob_base_fee=1.0,
         )
         
-        # All events should be announces using tx_hash from global stream
         announces = [e for e in events if e.kind == "announce"]
-        global_hashes = {tx["tx_hash"] for tx in global_txs}
-        
+        assert len(announces) > 0
+        # All should claim provider with ALL_ONES
         for ann in announces:
-            assert ann.data["tx_hash"] in global_hashes, (
-                "Withholder should only announce txs from global stream"
-            )
+            assert ann.data["is_provider"] is True
+            assert ann.data["cell_mask"] == ALL_ONES
 
     def test_h6_integration_in_simulation(self):
         """H6 disconnects non-announcers in full simulation."""

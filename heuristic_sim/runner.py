@@ -153,6 +153,7 @@ def _dispatch_event(
             served=result["served"],
             failed=result["failed"],
             custody_columns=d["custody_columns"],
+            peer_is_provider=d.get("peer_is_provider", True),  # Default True for safety
             t=event.t,
         )
         for fu in follow_ups:
@@ -213,10 +214,13 @@ def _compile_results(node: Node) -> SimulationResult:
             )
             if entry["reason"] == "h4_random_col_failure":
                 result.h4_disconnects += 1
+                result.h4_by_behavior[behavior] = result.h4_by_behavior.get(behavior, 0) + 1
             elif entry["reason"] == "h5_request_ratio":
                 result.h5_disconnects += 1
+                result.h5_by_behavior[behavior] = result.h5_by_behavior.get(behavior, 0) + 1
             elif entry["reason"] == "h6_low_contribution":
                 result.h6_disconnects += 1
+                result.h6_by_behavior[behavior] = result.h6_by_behavior.get(behavior, 0) + 1
             if behavior == "honest":
                 result.false_positives += 1
 

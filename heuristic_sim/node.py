@@ -183,7 +183,22 @@ class Node:
         )
 
         # H3: request cells with C_extra noise columns to detect withholders
-        request_cols = self.compute_request_columns(is_provider=(role == Role.PROVIDER))
+        # Only add probe columns when requesting from a peer that claims provider.
+        # Samplers legitimately only have custody columns, so probing them would
+        # cause false positives for honest samplers.
+        if is_provider:
+            # Provider claim: request all columns. H3 probes are implicit since
+            # we request everything and track failures on non-custody columns.
+            request_cols = list(range(CELLS_PER_BLOB))
+        else:
+            # Sampler claim: request what we need based on our role
+            if role == Role.PROVIDER:
+                # We need all data, request all
+                request_cols = list(range(CELLS_PER_BLOB))
+            else:
+                # We're sampler, only need custody columns
+                request_cols = mask_to_columns(self.custody_mask)
+        
         peer.requests_sent_to += 1
         peer.bytes_out += REQUEST_MSG_OVERHEAD + len(request_cols) * 2 * tx.blob_count
         follow_up.append(
@@ -195,6 +210,7 @@ class Node:
                     "tx_hash": tx_hash,
                     "columns": request_cols,
                     "custody_columns": mask_to_columns(self.custody_mask),
+                    "peer_is_provider": is_provider,  # Track peer's claim for H4
                 },
             )
         )
@@ -218,6 +234,7 @@ class Node:
         served: list[int],
         failed: list[int],
         custody_columns: list[int],
+        peer_is_provider: bool,
         t: float,
     ) -> list[Event]:
         follow_up: list[Event] = []
@@ -227,23 +244,30 @@ class Node:
 
         peer.bytes_in += len(served) * CELL_BYTES
 
-        custody_set = set(custody_columns)
-        for col in served:
-            if col not in custody_set:
-                peer.record_random_column_result(success=True)
-            peer.cells_served += 1
+        # H4: Only track random column failures for peers who claimed provider.
+        # Samplers legitimately don't have non-custody columns, so failing
+        # on those shouldn't count against them.
+        if peer_is_provider:
+            custody_set = set(custody_columns)
+            for col in served:
+                if col not in custody_set:
+                    peer.record_random_column_result(success=True)
+                peer.cells_served += 1
 
-        for col in failed:
-            if col not in custody_set:
-                peer.record_random_column_result(success=False)
+            for col in failed:
+                if col not in custody_set:
+                    peer.record_random_column_result(success=False)
 
-        # H4: disconnect peers with excessive random column failure rates
-        if (
-            len(peer._random_col_results) >= 10
-            and peer.random_column_failure_rate() > self.config.max_random_failure_rate
-        ):
-            self.disconnect_peer(peer_id, "h4_random_col_failure", t)
-            return follow_up
+            # H4: disconnect peers with excessive random column failure rates
+            if (
+                len(peer._random_col_results) >= 10
+                and peer.random_column_failure_rate() > self.config.max_random_failure_rate
+            ):
+                self.disconnect_peer(peer_id, "h4_random_col_failure", t)
+                return follow_up
+        else:
+            # Sampler: just count cells served, no H4 tracking
+            peer.cells_served += len(served)
 
         tx = self.pool.get(tx_hash)
         if tx is not None:

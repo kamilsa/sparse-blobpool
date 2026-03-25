@@ -225,11 +225,7 @@ class SpammerBehavior(PeerBehavior):
 
 
 class WithholderBehavior(PeerBehavior):
-    """Receives txs from global stream like honest peers, but withholds non-custody columns.
-    
-    This models a peer that participates normally in tx propagation but selectively
-    fails to serve columns outside the requester's custody set when asked.
-    """
+    """Claims provider but withholds columns outside requester's custody."""
 
     def __init__(
         self,
@@ -239,62 +235,42 @@ class WithholderBehavior(PeerBehavior):
         random_fail_rate: float = 1.0,
         provider_prob: float = 0.15,
         custody_columns: int = 8,
-        blobs_per_tx_distribution: tuple[tuple[int, float], ...] = ((1, 1.0),),
     ) -> None:
         super().__init__(peer_id, rng)
         self.label = "withholder"
         self.random_fail_rate = random_fail_rate
         self.provider_prob = provider_prob
         self.custody = rng.sample(range(CELLS_PER_BLOB), custody_columns)
-        self.blobs_per_tx_distribution = blobs_per_tx_distribution
-
-    def _sample_blob_count(self) -> int:
-        p = self.rng.random()
-        acc = 0.0
-        for blob_count, weight in self.blobs_per_tx_distribution:
-            acc += weight
-            if p <= acc:
-                return blob_count
-        return self.blobs_per_tx_distribution[-1][0]
 
     def generate_events(self, **kwargs: Any) -> list[Event]:
+        t_start: float = kwargs["t_start"]
         t_end: float = kwargs["t_end"]
-        coverage_prob: float = kwargs.get("coverage_prob", 0.70)
-        global_txs: list[dict[str, Any]] = kwargs.get("global_txs", [])
+        tx_rate: float = kwargs.get("tx_rate", 1.0)
+        blob_base_fee: float = kwargs.get("blob_base_fee", 1.0)
 
         events: list[Event] = []
-        
-        # Receive from global stream like honest peers
-        for tx in global_txs:
-            if self.rng.random() > coverage_prob:
-                continue
-            
-            propagation_delay = self.rng.expovariate(5.0)
-            t = tx["t_base"] + propagation_delay
-            
-            sender = tx["sender"]
-            nonce = tx["nonce"]
-            fee = tx["fee"]
-            is_provider = self.rng.random() < self.provider_prob
-            blob_count = self._sample_blob_count()
-            cell_mask = ALL_ONES if is_provider else columns_to_mask(self.custody)
+        t = t_start + self.rng.expovariate(tx_rate)
+        while t < t_end:
+            sender = f"sender_{self.rng.randint(0, 999)}"
+            nonce = self.rng.randint(0, 15)
+            fee = blob_base_fee * self.rng.uniform(0.8, 3.0)
             events.append(
                 Event(
                     t=t,
                     kind="announce",
                     data={
-                        "tx_hash": tx["tx_hash"],
+                        "tx_hash": self._make_tx_hash(sender, nonce),
                         "sender": sender,
                         "nonce": nonce,
                         "fee": fee,
-                        "cell_mask": cell_mask,
-                        "is_provider": is_provider,
-                        "blob_count": blob_count,
+                        "cell_mask": ALL_ONES,
+                        "is_provider": True,
                         "exclusive": False,
                         "peer_id": self.peer_id,
                     },
                 )
             )
+            t += self.rng.expovariate(tx_rate)
         return events
 
     def respond_to_cell_request(
