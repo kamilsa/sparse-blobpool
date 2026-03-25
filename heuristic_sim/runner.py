@@ -212,6 +212,7 @@ def _compile_results(node: Node) -> SimulationResult:
             result.disconnects_by_behavior[behavior] = (
                 result.disconnects_by_behavior.get(behavior, 0) + 1
             )
+            result.detection_latencies.setdefault(behavior, []).append(entry["t"])
             if entry["reason"] == "h4_random_col_failure":
                 result.h4_disconnects += 1
                 result.h4_by_behavior[behavior] = result.h4_by_behavior.get(behavior, 0) + 1

@@ -499,6 +499,67 @@ class SelectiveSignalerBehavior(PeerBehavior):
         return {"served": list(columns), "failed": []}
 
 
+class PartialWithholderBehavior(PeerBehavior):
+    """Claims provider but only owns a fraction of columns.
+
+    Unlike the regular withholder (which withholds based on the *requester's*
+    custody), a partial withholder has a fixed set of columns it actually
+    possesses.  It honestly serves those and fails on everything else.
+    """
+
+    def __init__(
+        self,
+        peer_id: str,
+        rng: random.Random,
+        *,
+        owned_fraction: float = 0.5,
+    ) -> None:
+        super().__init__(peer_id, rng)
+        n_owned = max(1, round(CELLS_PER_BLOB * owned_fraction))
+        self.owned_cols = set(rng.sample(range(CELLS_PER_BLOB), n_owned))
+        self.label = f"partial_withholder_{round(owned_fraction * 100)}"
+
+    def generate_events(self, **kwargs: Any) -> list[Event]:
+        t_start: float = kwargs["t_start"]
+        t_end: float = kwargs["t_end"]
+        tx_rate: float = kwargs.get("tx_rate", 1.0)
+        blob_base_fee: float = kwargs.get("blob_base_fee", 1.0)
+
+        events: list[Event] = []
+        t = t_start + self.rng.expovariate(tx_rate)
+        while t < t_end:
+            sender = f"sender_{self.rng.randint(0, 999)}"
+            nonce = self.rng.randint(0, 15)
+            fee = blob_base_fee * self.rng.uniform(0.8, 3.0)
+            events.append(
+                Event(
+                    t=t,
+                    kind="announce",
+                    data={
+                        "tx_hash": self._make_tx_hash(sender, nonce),
+                        "sender": sender,
+                        "nonce": nonce,
+                        "fee": fee,
+                        "cell_mask": ALL_ONES,
+                        "is_provider": True,
+                        "exclusive": False,
+                        "peer_id": self.peer_id,
+                    },
+                )
+            )
+            t += self.rng.expovariate(tx_rate)
+        return events
+
+    def respond_to_cell_request(
+        self,
+        columns: list[int],
+        requester_custody: int,
+    ) -> dict[str, list[int]]:
+        served = [c for c in columns if c in self.owned_cols]
+        failed = [c for c in columns if c not in self.owned_cols]
+        return {"served": served, "failed": failed}
+
+
 BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "spammer": SpammerBehavior,
     "withholder": WithholderBehavior,
@@ -506,4 +567,7 @@ BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "free_rider": FreeRiderBehavior,
     "non_announcer": NonAnnouncerBehavior,
     "selective_signaler": SelectiveSignalerBehavior,
+    "partial_withholder_25": PartialWithholderBehavior,
+    "partial_withholder_50": PartialWithholderBehavior,
+    "partial_withholder_75": PartialWithholderBehavior,
 }
