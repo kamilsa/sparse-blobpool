@@ -72,6 +72,17 @@ SCENARIOS: dict[str, Scenario] = {
         tx_arrival_rate=MAINNET_TX_ARRIVAL_RATE,
         t_end=1800.0,
     ),
+    "partial_non_announcers": Scenario(
+        n_honest=30,
+        attackers=[
+            (2, "non_announcer", {}),
+            (1, "partial_non_announcer_10", {"announce_prob": 0.10}),
+            (1, "partial_non_announcer_20", {"announce_prob": 0.20}),
+            (1, "partial_non_announcer_30", {"announce_prob": 0.30}),
+        ],
+        tx_arrival_rate=MAINNET_TX_ARRIVAL_RATE,
+        t_end=1800.0,
+    ),
     "ema_analysis": Scenario(
         n_honest=30,
         attackers=[

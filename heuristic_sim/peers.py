@@ -568,6 +568,32 @@ class LowCoverageHonestBehavior(HonestBehavior):
         return super().generate_events(**kwargs)
 
 
+class PartialNonAnnouncerBehavior(HonestBehavior):
+    """Peer that receives the full tx stream and makes normal cell requests, but
+    only announces a fraction of the transactions it knows about.
+
+    This inflates the peer's request/announce ratio to ~1/announce_prob, which
+    is the signal H5 is designed to detect.
+    """
+
+    def __init__(self, peer_id: str, rng: random.Random, **kwargs: Any) -> None:
+        self.announce_prob: float = kwargs.pop("announce_prob", 0.50)
+        super().__init__(peer_id, rng, **kwargs)
+        self.label = "partial_non_announcer"
+
+    def generate_events(self, **kwargs: Any) -> list[Event]:
+        all_events = super().generate_events(**kwargs)
+        filtered: list[Event] = []
+        for ev in all_events:
+            if ev.kind == "announce":
+                if self.rng.random() < self.announce_prob:
+                    filtered.append(ev)
+                # Always keep the paired inbound_request regardless of announcement
+            else:
+                filtered.append(ev)
+        return filtered
+
+
 BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "spammer": SpammerBehavior,
     "withholder": WithholderBehavior,
@@ -581,4 +607,8 @@ BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "low_coverage_10": LowCoverageHonestBehavior,
     "low_coverage_20": LowCoverageHonestBehavior,
     "low_coverage_30": LowCoverageHonestBehavior,
+    "partial_non_announcer_10": PartialNonAnnouncerBehavior,
+    "partial_non_announcer_20": PartialNonAnnouncerBehavior,
+    "partial_non_announcer_30": PartialNonAnnouncerBehavior,
+    "partial_non_announcer_50": PartialNonAnnouncerBehavior,
 }
