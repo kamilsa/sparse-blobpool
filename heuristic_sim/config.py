@@ -90,7 +90,7 @@ class HeuristicConfig:
     age_weight: float = 0.5
     max_announcements_per_second: float = 100.0
     burst_allowance: int = 50
-    coverage_prob: float = 0.70
+    coverage_prob: float = 0.90
     honest_blobs_per_tx_distribution: tuple[tuple[int, float], ...] = field(
         default_factory=lambda: MAINNET_BLOBS_PER_TX_DISTRIBUTION
     )

@@ -560,6 +560,19 @@ class PartialWithholderBehavior(PeerBehavior):
         return {"served": served, "failed": failed}
 
 
+class LowCoverageHonestBehavior(HonestBehavior):
+    """Honest peer that only receives a fraction of global transactions."""
+
+    def __init__(self, peer_id: str, rng: random.Random, **kwargs: Any) -> None:
+        self.override_coverage_prob: float = kwargs.pop("coverage_prob", 0.50)
+        super().__init__(peer_id, rng, **kwargs)
+        self.label = "low_coverage_honest"
+
+    def generate_events(self, **kwargs: Any) -> list[Event]:
+        kwargs["coverage_prob"] = self.override_coverage_prob
+        return super().generate_events(**kwargs)
+
+
 BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "spammer": SpammerBehavior,
     "withholder": WithholderBehavior,
@@ -570,4 +583,7 @@ BEHAVIOR_CLASSES: dict[str, type[PeerBehavior]] = {
     "partial_withholder_25": PartialWithholderBehavior,
     "partial_withholder_50": PartialWithholderBehavior,
     "partial_withholder_75": PartialWithholderBehavior,
+    "low_coverage_10": LowCoverageHonestBehavior,
+    "low_coverage_20": LowCoverageHonestBehavior,
+    "low_coverage_30": LowCoverageHonestBehavior,
 }
