@@ -97,7 +97,7 @@ class TestHeuristicConfig:
     def test_defaults_match_mitigations_report(self):
         cfg = HeuristicConfig()
         assert cfg.includability_discount == 0.7
-        assert cfg.saturation_timeout == 30.0
+        assert cfg.saturation_timeout == 1.0
         assert cfg.min_independent_peers == 2
         assert cfg.c_extra_max == 4
         assert cfg.max_random_failure_rate == 0.1

@@ -103,7 +103,7 @@ SCENARIOS: dict[str, Scenario] = {
 
 SWEEP_RANGES: dict[str, list[float]] = {
     "includability_discount": [0.5, 0.6, 0.7, 0.8, 0.9],
-    "saturation_timeout": [10.0, 20.0, 30.0, 45.0, 60.0],
+    "saturation_timeout": [0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
     "c_extra_max": [1, 2, 4, 8, 16, 32, 64],
     "max_random_failure_rate": [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
     "k_high": [1, 2, 3],

@@ -70,7 +70,7 @@ class EvictionPolicy(Enum):
 @dataclass(frozen=True)
 class HeuristicConfig:
     includability_discount: float = 0.7
-    saturation_timeout: float = 30.0
+    saturation_timeout: float = 1.0
     min_independent_peers: int = 2
     c_extra_max: int = 4
     max_random_failure_rate: float = 0.1
